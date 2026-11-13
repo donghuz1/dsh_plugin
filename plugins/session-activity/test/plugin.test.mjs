@@ -411,7 +411,7 @@ test('侧栏行：挂载到真实按钮上并接管点击（阻止 selectPanel �
   assert.equal(byClass(flyout, 'dsh-sa-empty').length, 1, '没有任务时显示空状态')
 })
 
-test('浮层：运行中/待查看两组、跳过空白与 subagent、点击跳会话且保持展开', async () => {
+test('浮层：运行中/待查看两组、跳过空白与 subagent、点击跳会话后收起', async () => {
   const harnessed = harness()
   const rows = [
     sessionRow('run', { running: true, updatedAt: 5000 }),
@@ -459,9 +459,30 @@ test('浮层：运行中/待查看两组、跳过空白与 subagent、点击跳�
 
   items[1].props.onClick()
   assert.deepEqual(harnessed.state.opened, ['done'])
+  assert.equal(harnessed.views.flyout.render(), null, '未开默认展开：跳转后随即收起')
+})
+
+test('默认展开的常驻模式：点条目跳转后保持展开', async () => {
+  const harnessed = harness({ stored: { [DEFAULT_OPEN_KEY]: '1' } })
+  harnessed.publish(
+    [
+      sessionRow('run', { running: true, updatedAt: 5000 }),
+      sessionRow('done', { updatedAt: 4000 }),
+    ],
+    new Map([
+      ['run', { running: true, completionUnread: false }],
+      ['done', { running: false, completionUnread: true }],
+    ]),
+  )
+  harnessed.views.trigger.render()
+  const flyout = harnessed.views.flyout.render()
+  assert.ok(flyout, '偏好开启时自动展开')
+
+  byClass(flyout, 'dsh-sa-item')[0].props.onClick()
+  assert.deepEqual(harnessed.state.opened, ['run'])
   const afterJump = harnessed.views.flyout.render()
-  assert.ok(afterJump, '切换会话后浮层保持展开')
-  assert.equal(byClass(afterJump, 'dsh-sa-item').length, 2)
+  assert.ok(afterJump, '常驻模式跳转后保持展开')
+  assert.equal(byClass(afterJump, 'dsh-sa-item').length, 2, '列表内容不被收起清空')
 })
 
 test('今日区域：第三组列出今天更新过、已在别组之外的会话', async () => {

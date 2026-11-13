@@ -572,8 +572,10 @@ window.__ModuleLoader__.load({
             title,
             'aria-label': t('open.ariaWithDir', { title, dir: directory === '' ? t('noDirectory') : directory }),
             onClick: () => {
-              // 切换会话不收起浮层：用户可以连着点下一个任务。
+              // 未开「默认展开」时浮层只是临时启动器，跳转后随即收起；
+              // 常驻模式保持展开，用户可以连着点下一个任务。
               openSession(task.id)
+              if (!store.get().defaultOpen) store.close()
             },
           },
           React.createElement('span', {
