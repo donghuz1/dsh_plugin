@@ -10,6 +10,15 @@
 /** 「默认展开」偏好的 localStorage 键。 */
 const DEFAULT_OPEN_KEY = 'dsh.session-activity.default-open'
 
+/** 悬浮入口位置的 localStorage 键。 */
+const POSITION_KEY = 'dsh.session-activity.position'
+
+/** 悬浮入口直径（px），与 `.dsh-sa-launcher` 的宽度一致。 */
+const LAUNCHER_SIZE = 40
+
+/** 入口在视口边缘的最小留白（px）。 */
+const LAUNCHER_MARGIN = 8
+
 /** 会话标题；宿主投影缺失时返回空串，由渲染层本地化成「未命名会话」。 */
 function titleOf(row) {
   return typeof row.title === 'string' ? row.title.trim() : ''
@@ -116,10 +125,46 @@ function shortPath(path) {
   return `…/${parts.slice(-2).join('/')}`
 }
 
-function sameRect(left, right) {
-  return left.top === right.top && left.left === right.left
-    && left.right === right.right && left.bottom === right.bottom
-    && left.width === right.width && left.height === right.height
+/**
+ * 把入口左上角坐标夹进视口，四边留 `LAUNCHER_MARGIN`。
+ * @param point - 期望位置。
+ * @param viewport - `width`/`height` 为窗口内尺寸。
+ * @returns 夹取后的坐标。
+ */
+function clampPoint(point, viewport) {
+  const maxX = Math.max(LAUNCHER_MARGIN, viewport.width - LAUNCHER_SIZE - LAUNCHER_MARGIN)
+  const maxY = Math.max(LAUNCHER_MARGIN, viewport.height - LAUNCHER_SIZE - LAUNCHER_MARGIN)
+  return {
+    x: Math.max(LAUNCHER_MARGIN, Math.min(point.x, maxX)),
+    y: Math.max(LAUNCHER_MARGIN, Math.min(point.y, maxY)),
+  }
+}
+
+/**
+ * 默认位置：窗口右缘、垂直居中。
+ * @param viewport - 窗口内尺寸。
+ * @returns 夹取后的默认左上角坐标。
+ */
+function defaultLauncherPoint(viewport) {
+  return clampPoint({
+    x: viewport.width - 14 - LAUNCHER_SIZE,
+    y: Math.round(viewport.height / 2 - LAUNCHER_SIZE / 2),
+  }, viewport)
+}
+
+/** 读回上次拖到的位置；缺失或格式不对时返回 null（走默认位置）。 */
+function readStoredPoint(storage) {
+  if (storage === undefined) return null
+  try {
+    const raw = storage.get(POSITION_KEY)
+    if (typeof raw !== 'string' || raw === '') return null
+    const parsed = JSON.parse(raw)
+    if (parsed === null || typeof parsed !== 'object') return null
+    if (!Number.isFinite(parsed.x) || !Number.isFinite(parsed.y)) return null
+    return { x: parsed.x, y: parsed.y }
+  } catch (error) {
+    return null
+  }
 }
 
 function sameTasks(left, right) {
@@ -141,7 +186,7 @@ function sameTasks(left, right) {
 }
 
 /**
- * 浮层状态机：任务数据、锚点、开关与「默认展开」偏好。
+ * 浮层状态机：任务数据、入口位置/就绪标记、开关与「默认展开」偏好。
  * storage 依赖注入，测试不需要 localStorage。
  * @param options - `storage`（get/set）与首次运行的 `defaultOpen`。
  * @returns 只读快照 + 动作；每次变更后通知订阅者。
@@ -155,7 +200,8 @@ function createStore(options) {
     defaultOpen: stored === '1' || (stored !== '0' && settings.defaultOpen === true),
     tasks: { running: [], unread: [], today: [] },
     currentId: undefined,
-    anchor: null,
+    point: readStoredPoint(storage),
+    ready: false,
     focus: false,
     autoTried: false,
     userActed: false,
@@ -166,18 +212,18 @@ function createStore(options) {
     for (const listener of [...listeners]) listener()
   }
   const maybeAutoOpen = () => {
-    if (state.autoTried || !state.defaultOpen || state.userActed || state.open) return
-    if (state.anchor === null || countTasks(state.tasks) === 0) return
+    if (!state.ready || state.autoTried || !state.defaultOpen || state.userActed || state.open) return
+    if (countTasks(state.tasks) === 0) return
     state = { ...state, open: true, focus: false, autoTried: true }
     emit()
   }
   return {
     get: () => state,
-    /** 记下侧栏行按钮，供关闭时归还焦点；不进入快照，不触发渲染。 */
+    /** 记下悬浮入口按钮，供关闭时归还焦点；不进入快照，不触发渲染。 */
     setTrigger(element) {
       triggerElement = element === undefined ? null : element
     },
-    /** 把焦点还给侧栏行按钮（仅键盘/关闭按钮路径调用）。 */
+    /** 把焦点还给悬浮入口（仅键盘/关闭按钮路径调用）。 */
     focusTrigger() {
       if (triggerElement === null) return
       if (triggerElement.isConnected === false) return
@@ -199,9 +245,22 @@ function createStore(options) {
       emit()
       maybeAutoOpen()
     },
-    setAnchor(anchor) {
-      if (state.anchor !== null && sameRect(state.anchor, anchor)) return
-      state = { ...state, anchor }
+    /**
+     * 记下拖拽后的入口位置。
+     * @param point - 左上角坐标；越界由渲染层用 clampPoint 处理。
+     * @param persist - 是否写入 localStorage；拖拽过程中传 false，松手时再落盘。
+     */
+    setPoint(point, persist) {
+      const next = { x: point.x, y: point.y }
+      const changed = state.point === null || state.point.x !== next.x || state.point.y !== next.y
+      if (changed) state = { ...state, point: next }
+      if (persist !== false && storage !== undefined) storage.set(POSITION_KEY, JSON.stringify(next))
+      if (changed) emit()
+    },
+    /** 入口挂载完成：此后「默认展开」才有可展开的落点。 */
+    setReady() {
+      if (state.ready) return
+      state = { ...state, ready: true }
       emit()
       maybeAutoOpen()
     },
@@ -230,4 +289,7 @@ function createStore(options) {
   }
 }
 
-export { DEFAULT_OPEN_KEY, countTasks, createStore, relativeTime, selectTasks, shortPath }
+export {
+  DEFAULT_OPEN_KEY, LAUNCHER_SIZE, POSITION_KEY, clampPoint, countTasks, createStore, defaultLauncherPoint,
+  relativeTime, selectTasks, shortPath,
+}

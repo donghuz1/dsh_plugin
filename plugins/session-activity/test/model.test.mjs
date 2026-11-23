@@ -7,7 +7,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  DEFAULT_OPEN_KEY, countTasks, createStore, relativeTime, selectTasks, shortPath,
+  DEFAULT_OPEN_KEY, POSITION_KEY, clampPoint, countTasks, createStore, defaultLauncherPoint,
+  relativeTime, selectTasks, shortPath,
 } from '../src/model.js'
 
 function row(id, patch = {}) {
@@ -221,27 +222,26 @@ test('store：无存储时 setDefaultOpen 只改内存态', () => {
   assert.equal(store.get().defaultOpen, true)
 })
 
-test('store：默认展开 = 偏好开启 + 有任务 + 有锚点，缺一不展开', () => {
-  const noAnchor = createStore({ storage: memoryStorage({ [DEFAULT_OPEN_KEY]: '1' }) })
-  noAnchor.setTasks({ running: [{ id: 'a', title: '', updatedAt: 1, current: false }], unread: [] })
-  assert.equal(noAnchor.get().open, false, '没有锚点不展开')
-  noAnchor.setAnchor({ top: 10, left: 10, right: 100, bottom: 20, width: 90, height: 10 })
-  assert.equal(noAnchor.get().open, true, '锚点到达后自动展开')
+test('store：默认展开 = 偏好开启 + 有任务 + 入口就绪，缺一不展开', () => {
+  const noReady = createStore({ storage: memoryStorage({ [DEFAULT_OPEN_KEY]: '1' }) })
+  noReady.setTasks({ running: [{ id: 'a', title: '', updatedAt: 1, current: false }], unread: [] })
+  assert.equal(noReady.get().open, false, '入口没挂载不展开')
+  noReady.setReady()
+  assert.equal(noReady.get().open, true, '挂载且已有任务后自动展开')
 
   const noTasks = createStore({ storage: memoryStorage({ [DEFAULT_OPEN_KEY]: '1' }) })
-  noTasks.setAnchor({ top: 10, left: 10, right: 100, bottom: 20, width: 90, height: 10 })
+  noTasks.setReady()
   assert.equal(noTasks.get().open, false, '没有任务不展开')
 
   const closedPreference = createStore({ storage: memoryStorage(), defaultOpen: false })
-  closedPreference.setAnchor({ top: 10, left: 10, right: 100, bottom: 20, width: 90, height: 10 })
+  closedPreference.setReady()
   closedPreference.setTasks({ running: [{ id: 'a', title: '', updatedAt: 1, current: false }], unread: [] })
   assert.equal(closedPreference.get().open, false, '偏好关闭时保持点击展开')
 })
 
 test('store：自动展开只发生一次，用户关掉后不再弹回', () => {
   const store = createStore({ storage: memoryStorage({ [DEFAULT_OPEN_KEY]: '1' }) })
-  const anchor = { top: 10, left: 10, right: 100, bottom: 20, width: 90, height: 10 }
-  store.setAnchor(anchor)
+  store.setReady()
   store.setTasks({ running: [{ id: 'a', title: '', updatedAt: 1, current: false }], unread: [] })
   assert.equal(store.get().open, true)
   store.close()
@@ -254,7 +254,7 @@ test('store：用户在数据到达前手动开过，自动展开不再介入', 
   const store = createStore({ storage: memoryStorage({ [DEFAULT_OPEN_KEY]: '1' }) })
   store.toggle()
   store.close()
-  store.setAnchor({ top: 10, left: 10, right: 100, bottom: 20, width: 90, height: 10 })
+  store.setReady()
   store.setTasks({ running: [{ id: 'a', title: '', updatedAt: 1, current: false }], unread: [] })
   assert.equal(store.get().open, false)
 })
@@ -300,12 +300,42 @@ test('store：目录变化会触发一次更新（行内目录跟着变）', () 
   assert.equal(calls, 2)
 })
 
-test('store：相同锚点不重复通知（避免 ResizeObserver 抖动）', () => {
+test('clampPoint / defaultLauncherPoint：入口始终留在视口内', () => {
+  assert.deepEqual(clampPoint({ x: -100, y: -100 }, { width: 1200, height: 800 }), { x: 8, y: 8 })
+  assert.deepEqual(clampPoint({ x: 9999, y: 9999 }, { width: 1200, height: 800 }), { x: 1152, y: 752 })
+  assert.deepEqual(clampPoint({ x: 600, y: 400 }, { width: 1200, height: 800 }), { x: 600, y: 400 })
+  assert.deepEqual(defaultLauncherPoint({ width: 1200, height: 800 }), { x: 1146, y: 380 }, '默认在右缘垂直居中')
+  assert.deepEqual(defaultLauncherPoint({ width: 60, height: 40 }), { x: 8, y: 8 }, '小窗口也夹得住')
+})
+
+test('store：拖拽位置持久化，persist=false 只更新内存', () => {
+  const storage = memoryStorage()
+  const store = createStore({ storage })
+  assert.equal(store.get().point, null, '没有拖过时走默认位置')
+
+  store.setPoint({ x: 120, y: 80 })
+  assert.equal(storage.get(POSITION_KEY), JSON.stringify({ x: 120, y: 80 }))
+  assert.deepEqual(createStore({ storage }).get().point, { x: 120, y: 80 }, '重建后读回位置')
+
+  store.setPoint({ x: 200, y: 90 }, false)
+  assert.deepEqual(store.get().point, { x: 200, y: 90 })
+  assert.equal(storage.get(POSITION_KEY), JSON.stringify({ x: 120, y: 80 }), '拖拽中不落盘')
+
+  store.setPoint({ x: 200, y: 90 }, true)
+  assert.equal(storage.get(POSITION_KEY), JSON.stringify({ x: 200, y: 90 }), '松手后落盘')
+})
+
+test('store：坏的位置缓存按默认位置处理', () => {
+  assert.equal(createStore({ storage: memoryStorage({ [POSITION_KEY]: '{oops' }) }).get().point, null)
+  assert.equal(createStore({ storage: memoryStorage({ [POSITION_KEY]: '{"x":"a","y":1}' }) }).get().point, null)
+  assert.equal(createStore({ storage: memoryStorage({ [POSITION_KEY]: 'null' }) }).get().point, null)
+})
+
+test('store：入口就绪只通知一次', () => {
   const store = createStore({ storage: memoryStorage() })
   let calls = 0
   store.subscribe(() => { calls += 1 })
-  const anchor = { top: 10, left: 10, right: 100, bottom: 20, width: 90, height: 10 }
-  store.setAnchor(anchor)
-  store.setAnchor({ ...anchor })
+  store.setReady()
+  store.setReady()
   assert.equal(calls, 1)
 })

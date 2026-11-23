@@ -18,7 +18,7 @@
     "directory": "plugins/session-activity"
   },
   "engines": {
-    "dsh": "^0.2.1-rc.2"
+    "dsh": "^0.2.2-rc.5"
   },
   "exports": {
     ".": "./index.js",

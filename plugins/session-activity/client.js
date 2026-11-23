@@ -2,16 +2,15 @@
  * 生成物 —— 由 `node build.mjs` 从 src/client.js + src/model.js 产出，请勿手改。
  */
 /**
- * 任务动态：侧栏「新会话」下方一行，点击向右展开运行中 / 待查看会话清单。
+ * 任务动态：固定在窗口右缘的悬浮入口（心跳线图标 + 待处理角标），点击向左
+ * 展开运行中 / 待查看 / 今日会话清单。
  *
- * 两个席位：
- * - `sidebar.panellist` 是「新会话」下方唯一已分配空间的扩展位。侧栏会把每个
- *   entry 包成一个按钮，点击默认 `selectPanel(id)`；本插件在 glyph 挂载时找到
- *   这个按钮，用原生 click 监听先于 React 根监听截住事件，把点击改成开关浮层。
- *   （为什么不用主面板：需求要的是侧栏旁的小列表，不是整页切换。）
- * - `shell.overlay` 是框架级浮层，天然不会被侧栏滚动容器裁切；浮层按侧栏按钮
- *   的 rect 固定定位到右侧。
+ * 入口为什么不放侧栏：DSH 0.2.2 把「面板行 + 工作区浏览」放进同一个滚动容器，
+ * 工作区一展开，面板行就会被顶出可视区；悬浮入口挂在框架浮层上，固定于窗口
+ * 右缘，与侧栏滚动、折叠、抽屉状态无关。
  *
+ * 入口与浮层都注册在 `shell.overlay`（框架级浮层，本身 click-through），内容
+ * portal 到 body：既不会被侧栏滚动容器裁切，也不受 drawer 遮罩层级影响。
  * 数据：`uiSession.sessionStatus` 给出 running 与 completionUnread，打开会话即
  * 清除 completionUnread（主视图 retain），所以点击跳转本身就完成「已查看」。
  */
@@ -22,12 +21,16 @@ window.__ModuleLoader__.load({
     const ReactDOM = require('react-dom')
 
     const NS = 'sessionActivity'
-    /** 浮层容器 id，供侧栏行的 aria-controls 指向。 */
+    /** 浮层容器 id，供入口的 aria-controls 指向。 */
     const PANEL_ID = 'session-activity-panel'
+
+    /** 按下后移动超过这个距离才算拖拽，否则按点击处理。 */
+    const DRAG_THRESHOLD = 4
 
     const zh = {
       'panel.label': '任务动态',
       'panel.title': '任务动态',
+      'launcher.hint': '点击展开任务动态；按住可拖到任意位置',
       'section.running': '运行中',
       'section.unread': '待查看',
       'section.today': '今日',
@@ -50,6 +53,7 @@ window.__ModuleLoader__.load({
     const en = {
       'panel.label': 'Task activity',
       'panel.title': 'Task activity',
+      'launcher.hint': 'Click to open task activity; drag to move',
       'section.running': 'Running',
       'section.unread': 'Finished',
       'section.today': 'Today',
@@ -80,6 +84,15 @@ window.__ModuleLoader__.load({
 
     /** 「默认展开」偏好的 localStorage 键。 */
     const DEFAULT_OPEN_KEY = 'dsh.session-activity.default-open'
+
+    /** 悬浮入口位置的 localStorage 键。 */
+    const POSITION_KEY = 'dsh.session-activity.position'
+
+    /** 悬浮入口直径（px），与 `.dsh-sa-launcher` 的宽度一致。 */
+    const LAUNCHER_SIZE = 40
+
+    /** 入口在视口边缘的最小留白（px）。 */
+    const LAUNCHER_MARGIN = 8
 
     /** 会话标题；宿主投影缺失时返回空串，由渲染层本地化成「未命名会话」。 */
     function titleOf(row) {
@@ -187,10 +200,46 @@ window.__ModuleLoader__.load({
       return `…/${parts.slice(-2).join('/')}`
     }
 
-    function sameRect(left, right) {
-      return left.top === right.top && left.left === right.left
-        && left.right === right.right && left.bottom === right.bottom
-        && left.width === right.width && left.height === right.height
+    /**
+     * 把入口左上角坐标夹进视口，四边留 `LAUNCHER_MARGIN`。
+     * @param point - 期望位置。
+     * @param viewport - `width`/`height` 为窗口内尺寸。
+     * @returns 夹取后的坐标。
+     */
+    function clampPoint(point, viewport) {
+      const maxX = Math.max(LAUNCHER_MARGIN, viewport.width - LAUNCHER_SIZE - LAUNCHER_MARGIN)
+      const maxY = Math.max(LAUNCHER_MARGIN, viewport.height - LAUNCHER_SIZE - LAUNCHER_MARGIN)
+      return {
+        x: Math.max(LAUNCHER_MARGIN, Math.min(point.x, maxX)),
+        y: Math.max(LAUNCHER_MARGIN, Math.min(point.y, maxY)),
+      }
+    }
+
+    /**
+     * 默认位置：窗口右缘、垂直居中。
+     * @param viewport - 窗口内尺寸。
+     * @returns 夹取后的默认左上角坐标。
+     */
+    function defaultLauncherPoint(viewport) {
+      return clampPoint({
+        x: viewport.width - 14 - LAUNCHER_SIZE,
+        y: Math.round(viewport.height / 2 - LAUNCHER_SIZE / 2),
+      }, viewport)
+    }
+
+    /** 读回上次拖到的位置；缺失或格式不对时返回 null（走默认位置）。 */
+    function readStoredPoint(storage) {
+      if (storage === undefined) return null
+      try {
+        const raw = storage.get(POSITION_KEY)
+        if (typeof raw !== 'string' || raw === '') return null
+        const parsed = JSON.parse(raw)
+        if (parsed === null || typeof parsed !== 'object') return null
+        if (!Number.isFinite(parsed.x) || !Number.isFinite(parsed.y)) return null
+        return { x: parsed.x, y: parsed.y }
+      } catch (error) {
+        return null
+      }
     }
 
     function sameTasks(left, right) {
@@ -212,7 +261,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 浮层状态机：任务数据、锚点、开关与「默认展开」偏好。
+     * 浮层状态机：任务数据、入口位置/就绪标记、开关与「默认展开」偏好。
      * storage 依赖注入，测试不需要 localStorage。
      * @param options - `storage`（get/set）与首次运行的 `defaultOpen`。
      * @returns 只读快照 + 动作；每次变更后通知订阅者。
@@ -226,7 +275,8 @@ window.__ModuleLoader__.load({
         defaultOpen: stored === '1' || (stored !== '0' && settings.defaultOpen === true),
         tasks: { running: [], unread: [], today: [] },
         currentId: undefined,
-        anchor: null,
+        point: readStoredPoint(storage),
+        ready: false,
         focus: false,
         autoTried: false,
         userActed: false,
@@ -237,18 +287,18 @@ window.__ModuleLoader__.load({
         for (const listener of [...listeners]) listener()
       }
       const maybeAutoOpen = () => {
-        if (state.autoTried || !state.defaultOpen || state.userActed || state.open) return
-        if (state.anchor === null || countTasks(state.tasks) === 0) return
+        if (!state.ready || state.autoTried || !state.defaultOpen || state.userActed || state.open) return
+        if (countTasks(state.tasks) === 0) return
         state = { ...state, open: true, focus: false, autoTried: true }
         emit()
       }
       return {
         get: () => state,
-        /** 记下侧栏行按钮，供关闭时归还焦点；不进入快照，不触发渲染。 */
+        /** 记下悬浮入口按钮，供关闭时归还焦点；不进入快照，不触发渲染。 */
         setTrigger(element) {
           triggerElement = element === undefined ? null : element
         },
-        /** 把焦点还给侧栏行按钮（仅键盘/关闭按钮路径调用）。 */
+        /** 把焦点还给悬浮入口（仅键盘/关闭按钮路径调用）。 */
         focusTrigger() {
           if (triggerElement === null) return
           if (triggerElement.isConnected === false) return
@@ -270,9 +320,22 @@ window.__ModuleLoader__.load({
           emit()
           maybeAutoOpen()
         },
-        setAnchor(anchor) {
-          if (state.anchor !== null && sameRect(state.anchor, anchor)) return
-          state = { ...state, anchor }
+        /**
+         * 记下拖拽后的入口位置。
+         * @param point - 左上角坐标；越界由渲染层用 clampPoint 处理。
+         * @param persist - 是否写入 localStorage；拖拽过程中传 false，松手时再落盘。
+         */
+        setPoint(point, persist) {
+          const next = { x: point.x, y: point.y }
+          const changed = state.point === null || state.point.x !== next.x || state.point.y !== next.y
+          if (changed) state = { ...state, point: next }
+          if (persist !== false && storage !== undefined) storage.set(POSITION_KEY, JSON.stringify(next))
+          if (changed) emit()
+        },
+        /** 入口挂载完成：此后「默认展开」才有可展开的落点。 */
+        setReady() {
+          if (state.ready) return
+          state = { ...state, ready: true }
           emit()
           maybeAutoOpen()
         },
@@ -345,6 +408,18 @@ window.__ModuleLoader__.load({
       return state
     }
 
+    /** 窗口尺寸变化时强制重渲染：入口位置要重新夹取，浮层落点也要重算。 */
+    function useViewportRevision() {
+      const [, setRevision] = React.useState(0)
+      React.useEffect(() => {
+        const onResize = () => setRevision(value => value + 1)
+        window.addEventListener('resize', onResize)
+        return () => {
+          window.removeEventListener('resize', onResize)
+        }
+      }, [])
+    }
+
     /** 浮层打开期间每分钟刷新一次「x 分钟前」。 */
     function useNow(active) {
       const [now, setNow] = React.useState(() => Date.now())
@@ -364,9 +439,23 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.dsh-sa-glyph { position: relative; display: inline-flex; align-items: center; justify-content: center; color: inherit; }
-.dsh-sa-glyph.is-open { color: var(--dsw-alias-brand-primary); }
-.dsh-sa-glyph svg { display: block; }
+.dsh-sa-launcher {
+  position: fixed; z-index: 200; left: 0; top: 0;
+  box-sizing: border-box; width: 40px; height: 40px; padding: 0; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px;
+  background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-secondary);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);
+  cursor: grab; touch-action: none; pointer-events: auto; user-select: none;
+}
+.dsh-sa-launcher:active { cursor: grabbing; }
+.dsh-sa-launcher:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-sa-launcher.is-open {
+  color: var(--dsw-alias-brand-primary);
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent);
+}
+.dsh-sa-launcher svg { display: block; }
+.dsh-sa-launcher .dsh-sa-badge { top: -3px; right: -5px; }
 .dsh-sa-badge {
   position: absolute; top: -5px; right: -8px; box-sizing: border-box;
   min-width: 13px; height: 13px; padding: 0 3px; border-radius: 7px;
@@ -469,89 +558,135 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 造出两个组件：侧栏行 glyph 与浮层。
+     * 造出两个组件：悬浮入口与列表浮层。
      * @param ctx - 客户端插件上下文（用到 uiWorkspace.openSession）。
      * @param store - createStore 产物。
      * @param t - locale 绑定后的翻译函数。
      */
     function createComponents(ctx, store, t) {
-      function Trigger(props) {
+      /** 窗口内尺寸。 */
+      function viewport() {
+        return { width: window.innerWidth, height: window.innerHeight }
+      }
+
+      /** 入口当前左上角坐标：拖过就用存下来的，越界由 clampPoint 夹回视口。 */
+      function resolveLauncherPoint(state) {
+        const size = viewport()
+        return state.point === null ? defaultLauncherPoint(size) : clampPoint(state.point, size)
+      }
+
+      /**
+       * 悬浮入口：可拖动的圆钮，单击开关列表浮层。
+       * 位置存在 store 里（拖拽中只更新内存，松手才落盘）；不碰任何侧栏 DOM。
+       * 挂载时把按钮交给 store 归还焦点，并标记「就绪」，这样「默认展开」只在
+       * 入口真的在页面上时自动展开。
+       */
+      function Launcher() {
         const state = useStore(store)
         const localeSnapshot = useObservable(ctx.locale)
-        const nodeRef = React.useRef(null)
+        const buttonRef = React.useRef(null)
+        const dragRef = React.useRef(null)
+        const suppressClickRef = React.useRef(false)
+        useViewportRevision()
         React.useEffect(() => {
-          const glyph = nodeRef.current
-          if (glyph === null || glyph === undefined) return undefined
-          const button = typeof glyph.closest === 'function' ? glyph.closest('button') : null
-          if (button === null) return undefined
-          const measure = () => {
-            const rect = button.getBoundingClientRect()
-            store.setAnchor({
-              top: rect.top,
-              right: rect.right,
-              bottom: rect.bottom,
-              left: rect.left,
-              width: rect.width,
-              height: rect.height,
-            })
-            // 窄窗抽屉收起时侧栏被平移到屏幕左外；锚点离屏就收起浮层。
-            if (rect.right <= 0 && store.get().open) store.close()
-          }
-          measure()
-          store.setTrigger(button)
-          button.setAttribute('aria-haspopup', 'dialog')
-          const onClick = event => {
-            event.preventDefault()
-            event.stopPropagation()
-            measure()
-            store.toggle()
-          }
-          const onTransitionEnd = event => {
-            if (event.propertyName === 'transform') measure()
-          }
-          button.addEventListener('click', onClick)
-          // 侧栏折叠/展开是 transform 过渡；transitionend 冒泡到 document。
-          document.addEventListener('transitionend', onTransitionEnd)
-          window.addEventListener('resize', measure)
-          const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined
-          if (observer !== undefined) observer.observe(button)
+          store.setTrigger(buttonRef.current)
+          store.setReady()
           return () => {
-            button.removeEventListener('click', onClick)
-            button.removeAttribute('aria-haspopup')
-            button.removeAttribute('aria-expanded')
-            button.removeAttribute('aria-controls')
             store.setTrigger(null)
-            document.removeEventListener('transitionend', onTransitionEnd)
-            window.removeEventListener('resize', measure)
-            if (observer !== undefined) observer.disconnect()
           }
         }, [])
         const total = countTasks(state.tasks)
-        React.useEffect(() => {
-          const glyph = nodeRef.current
-          const button = glyph === null || glyph === undefined || typeof glyph.closest !== 'function'
-            ? null
-            : glyph.closest('button')
-          if (button === null) return
-          button.setAttribute('aria-expanded', state.open ? 'true' : 'false')
-          // 角标在 aria-hidden 的 glyph 里，屏幕阅读器听不到；把数量并进可访问名称。
-          button.setAttribute('aria-label', total > 0 ? `${t('panel.label')} (${total})` : t('panel.label'))
-          if (state.open) button.setAttribute('aria-controls', PANEL_ID)
-          else button.removeAttribute('aria-controls')
-        }, [state.open, total, localeSnapshot.revision])
         const running = state.tasks.running.length > 0
-        const size = typeof props.size === 'number' ? props.size : 16
-        return React.createElement('span', {
-          ref: nodeRef,
-          className: state.open ? 'dsh-sa-glyph is-open' : 'dsh-sa-glyph',
-          'aria-hidden': 'true',
+        const label = total > 0 ? `${t('panel.label')} (${total})` : t('panel.label')
+        const point = resolveLauncherPoint(state)
+        const onPointerDown = event => {
+          if (event.pointerType === 'mouse' && event.button !== 0) return
+          const button = buttonRef.current
+          if (button !== null && typeof button.setPointerCapture === 'function') {
+            try {
+              button.setPointerCapture(event.pointerId)
+            } catch (error) {
+              // 指针已释放；退化成普通点击。
+            }
+          }
+          dragRef.current = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            origin: point,
+            moved: false,
+          }
+        }
+        const onPointerMove = event => {
+          const drag = dragRef.current
+          if (drag === null || drag.pointerId !== event.pointerId) return
+          const dx = event.clientX - drag.startX
+          const dy = event.clientY - drag.startY
+          if (!drag.moved && Math.abs(dx) < DRAG_THRESHOLD && Math.abs(dy) < DRAG_THRESHOLD) return
+          drag.moved = true
+          store.setPoint(clampPoint({ x: drag.origin.x + dx, y: drag.origin.y + dy }, viewport()), false)
+        }
+        const finishDrag = event => {
+          const drag = dragRef.current
+          if (drag === null || (event !== undefined && event.pointerId !== drag.pointerId)) return
+          dragRef.current = null
+          const button = buttonRef.current
+          if (button !== null && typeof button.releasePointerCapture === 'function') {
+            try {
+              button.releasePointerCapture(drag.pointerId)
+            } catch (error) {
+              // 指针已释放；忽略。
+            }
+          }
+          if (!drag.moved) return
+          const moved = event !== undefined && typeof event.clientX === 'number'
+            ? clampPoint({ x: drag.origin.x + event.clientX - drag.startX, y: drag.origin.y + event.clientY - drag.startY }, viewport())
+            : (store.get().point ?? drag.origin)
+          store.setPoint(moved, true)
+          suppressClickRef.current = true
+          // 拖完浏览器仍可能补发一次 click；等它过去再解除抑制。
+          if (typeof window.setTimeout === 'function') {
+            window.setTimeout(() => { suppressClickRef.current = false }, 0)
+          }
+        }
+        const cancelDrag = () => {
+          const drag = dragRef.current
+          if (drag === null) return
+          dragRef.current = null
+          if (!drag.moved) return
+          // 取消不补发 click，也就不能吞下一次点击；位置保留在松手前最后一次移动处。
+          store.setPoint(store.get().point ?? drag.origin, true)
+        }
+        const onClick = () => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false
+            return
+          }
+          store.toggle()
+        }
+        return ReactDOM.createPortal(React.createElement('button', {
+          ref: buttonRef,
+          type: 'button',
+          className: state.open ? 'dsh-sa-launcher is-open' : 'dsh-sa-launcher',
+          style: { left: `${point.x}px`, top: `${point.y}px` },
+          'aria-haspopup': 'dialog',
+          'aria-expanded': state.open ? 'true' : 'false',
+          'aria-controls': state.open ? PANEL_ID : undefined,
+          'aria-label': label,
+          title: t('launcher.hint'),
+          'data-locale': localeSnapshot.active,
+          onPointerDown,
+          onPointerMove,
+          onPointerUp: finishDrag,
+          onPointerCancel: cancelDrag,
+          onClick,
         },
-        TriggerIcon(size),
+        TriggerIcon(18),
         total > 0
           ? React.createElement('span', {
             className: running ? 'dsh-sa-badge is-running' : 'dsh-sa-badge',
           }, total > 99 ? '99+' : String(total))
-          : null)
+          : null), document.body)
       }
 
       function openSession(sessionId) {
@@ -606,33 +741,21 @@ window.__ModuleLoader__.load({
             items.map(task => TaskRow(task, kind, now))))
       }
 
-      /**
-       * 「更多」菜单（以及任何绕过侧栏行点击的路径）选中本插件 id 时的落点。
-       *
-       * layout.selectPanel 对未注册的 main key 会抛错，所以本插件必须有一个
-       * `main` 占位：它被渲染时立即退回会话并展开浮层，用户看不到空白主面板，
-       * 也不会留下控制台错误。
-       */
-      function PanelFallback() {
-        React.useEffect(() => {
-          const layout = ctx.get('layout')
-          if (layout !== undefined && typeof layout.selectPanel === 'function') {
-            try {
-              layout.selectPanel('conversation')
-            } catch (error) {
-              // 组合里没有 conversation 主面板时保持原面板，只展开浮层。
-            }
-          }
-          store.open()
-        }, [])
-        return null
-      }
-
       function Flyout() {
         const state = useStore(store)
         const localeSnapshot = useObservable(ctx.locale)
         const panelRef = React.useRef(null)
         const now = useNow(state.open)
+        useViewportRevision()
+        const [panelHeight, setPanelHeight] = React.useState(0)
+        // 量自己的高度，才能把浮层垂直居中在入口上；内容变化后重算。
+        React.useLayoutEffect(() => {
+          if (!state.open) return
+          const panel = panelRef.current
+          if (panel === null || panel === undefined || typeof panel.getBoundingClientRect !== 'function') return
+          const height = panel.getBoundingClientRect().height
+          if (height > 0 && Math.abs(height - panelHeight) > 0.5) setPanelHeight(height)
+        })
         React.useEffect(() => {
           if (!state.open) return undefined
           const onKeyDown = event => {
@@ -650,14 +773,20 @@ window.__ModuleLoader__.load({
           if (state.open && state.focus && panel !== null && panel !== undefined
             && typeof panel.focus === 'function') panel.focus()
         }, [state.open, state.focus])
-        const anchor = state.anchor
-        if (!state.open || anchor === null) return null
-        const viewportWidth = window.innerWidth
-        const viewportHeight = window.innerHeight
-        const width = Math.min(328, viewportWidth - 24)
-        const left = Math.max(8, Math.min(anchor.right + 10, viewportWidth - width - 8))
-        const top = Math.max(8, Math.min(anchor.top - 6, viewportHeight - 160))
-        const maxHeight = Math.max(180, viewportHeight - top - 12)
+        if (!state.open) return null
+        const viewportSize = viewport()
+        const point = resolveLauncherPoint(state)
+        const width = Math.min(328, viewportSize.width - 24)
+        const maxHeight = Math.max(160, viewportSize.height - 16)
+        // 入口在左半屏就向右展开，否则向左；量到高度前先贴入口，量到后垂直居中。
+        const rightOfLauncher = point.x + LAUNCHER_SIZE + 10
+        const left = rightOfLauncher + width <= viewportSize.width - 8
+          ? rightOfLauncher
+          : Math.max(8, point.x - 10 - width)
+        const top = Math.max(8, Math.min(
+          point.y + LAUNCHER_SIZE / 2 - panelHeight / 2,
+          viewportSize.height - panelHeight - 8,
+        ))
         const total = countTasks(state.tasks)
         const hasTasks = total > 0 || state.tasks.today.length > 0
         const panel = React.createElement('div', {
@@ -720,7 +849,7 @@ window.__ModuleLoader__.load({
         return ReactDOM.createPortal(panel, document.body)
       }
 
-      return { Flyout, PanelFallback, Trigger }
+      return { Flyout, Launcher }
     }
 
     return {
@@ -730,26 +859,16 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'session-activity: dictionaries')
         const t = ctx.locale.bind(NS)
         const store = createStore({ storage: createStorage(), defaultOpen: false })
-        const { Flyout, PanelFallback, Trigger } = createComponents(ctx, store, t)
+        const { Flyout, Launcher } = createComponents(ctx, store, t)
 
-        // 侧栏行：order 小于「插件」等全局面板行，落点正好在「新会话」下方。
-        // 三处席位都用 slots.inject 绑到声明生命周期：相邻席位缺失/晚声明时
-        // 各自独立，不会一处失败拖垮其余注册。
-        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-          name: 'sidebar.panellist',
-          id: 'session-activity',
-          order: -10,
-          label: () => t('panel.label'),
-        }, Trigger))
+        // 入口与浮层都挂在框架浮层上：两个 entry 各自独立，内容各自 portal 到
+        // body，因此不受侧栏滚动容器与 drawer 遮罩层级影响。
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'session-activity.launcher',
+          order: 29,
+        }, Launcher))
 
-        // 主面板占位：接住任何直接 selectPanel('session-activity') 的路径，然后
-        // 退回会话 + 打开浮层。没有它，layout.selectPanel 会因主面板未注册抛错。
-        ctx.slots.inject('main', () => ctx.slots.register({
-          name: 'main',
-          key: 'session-activity',
-        }, PanelFallback))
-
-        // 浮层：框架级浮层只提供一个常驻挂载点，内容 portal 到 body。
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
           id: 'session-activity.flyout',
