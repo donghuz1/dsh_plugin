@@ -302,18 +302,19 @@ test('完成：首帧就是 false 时不补发', async () => {
   assert.equal(h.notifications.instances.length, 0)
 })
 
-test('完成：subagent 子会话不弹', async () => {
+test('完成：subagent 子会话不弹，带 parentId 的分叉会话照常弹', async () => {
   const subagent = await harness({ rows: { child: { title: '子会话', origin: 'subagent' } } })
   subagent.publish(statusMap({ child: { running: true } }))
   subagent.publish(statusMap({ child: { running: false } }))
   await flush()
   assert.equal(subagent.notifications.instances.length, 0)
 
-  const child = await harness({ rows: { child: { title: '子会话', parentSessionId: 'parent' } } })
-  child.publish(statusMap({ child: { running: true } }))
-  child.publish(statusMap({ child: { running: false } }))
+  // 分叉会话带 parentId 但 origin 不是 subagent，仍是用户可见的主对话。
+  const fork = await harness({ rows: { fork: { title: '分叉会话', parentId: 'parent' } } })
+  fork.publish(statusMap({ fork: { running: true } }))
+  fork.publish(statusMap({ fork: { running: false } }))
   await flush()
-  assert.equal(child.notifications.instances.length, 0)
+  assert.equal(fork.notifications.instances.length, 1)
 })
 
 test('完成：当前会话聚焦/可见时抑制，隐藏或失焦时提醒', async () => {

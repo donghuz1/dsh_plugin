@@ -6,12 +6,14 @@
  * 任何一个写错都不会报错，只会让标题不生成或补跑不生效，而插件本身"看起来
  * 是好的"（fiber active）。这里逐个对照 DSH 源码校验。
  *
- * DSH 源码默认在 ../deepseek-harness，可用 DSH_SOURCE 覆盖。源码不在时相关
- * 用例显式跳过并说明，其余用例（命名一致性、产物同步、patch 语义）照常执行。
+ * 源码优先从**运行中 DSH Desktop 的 app.asar** 读（随包发布的上游源码），做到
+ * 验证的是「现在跑着的那一版」（当前 0.2.2-rc.5）；没有应用包时回退到
+ * ../deepseek-harness 检出。两者都缺失时相关用例显式跳过并说明，其余用例
+ * （命名一致性、产物同步、patch 语义）照常执行。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { open, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -21,33 +23,114 @@ import vm from 'node:vm'
 import { MAX_TITLE_BYTES } from '../src/rule.js'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+/** 运行中 DSH Desktop 的安装包。 */
+const APP_ASAR = process.env.DSH_ASAR ?? '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar'
+/** 源码检出回退路径。 */
 const DSH_SOURCE = process.env.DSH_SOURCE ?? '/Users/xdd/Code/project/self/deepseek-harness'
+/** asar 内 @deepseek-ai 包的根。 */
+const ASAR_ROOT = 'dsh/node_modules/@deepseek-ai/'
 // 注意不能用 DSH_PROFILE：那是 DSH 自己的变量，值是 profile 名（如 "desktop"）而不是路径。
 const PROFILE_FILE = process.env.DSH_PROFILE_FILE
-  ?? join(process.env.DSH_PROFILE_DIR ?? join(homedir(), '.dsh', 'profiles', 'desktop'), 'cordis.yml')
+  ?? join(process.env.DSH_PROFILE_DIR ?? join(homedir(), '.dsh', 'profiles', 'desktop'), 'cordis.patch.yml')
+/** 机器级 patch，优先级高于 per-profile（见 docs/架构/dsh-插件系统.md「组合顺序」）。 */
+const HOME_PATCH = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'cordis.patch.yml')
 
-/** 本插件依赖的 DSH 权威源文件。 */
+/** 本插件依赖的 DSH 权威源文件：源码树路径与 asar 内路径。 */
 const SOURCES = {
-  titleService: 'packages/session/session-title/src/index.ts',
-  titleTypes: 'packages/session/session-title/src/types.ts',
-  llmTypes: 'packages/llm/llm/src/types.ts',
-  llmRuntime: 'packages/llm/llm/src/index.ts',
-  sessions: 'packages/core/session/src/index.ts',
-  sessionTypes: 'packages/core/session/src/types.ts',
-  workspace: 'packages/workspace/workspace/src/index.ts',
+  titleService: {
+    tree: 'packages/session/session-title/src/index.ts',
+    asar: 'dsh-session-title/src/index.ts',
+  },
+  // dsh-base 的默认配置层：session-title 的 maxTitleBytes 默认值在这里。
+  basePatch: {
+    tree: 'packages/bundle/base/cordis.patch.yml',
+    asar: 'dsh-base/cordis.patch.yml',
+  },
+  // 内置标题 provider 声明 `'session-title'` 这个辅助请求用途；本插件复用它。
+  titleLlm: {
+    tree: 'packages/session/session-title-llm/src/index.ts',
+    asar: 'dsh-session-title-llm/src/index.ts',
+  },
+  llmTypes: {
+    tree: 'packages/llm/llm/src/types.ts',
+    asar: 'dsh-llm/src/types.ts',
+  },
+  llmRuntime: {
+    tree: 'packages/llm/llm/src/index.ts',
+    asar: 'dsh-llm/src/index.ts',
+  },
+  sessions: {
+    tree: 'packages/core/session/src/index.ts',
+    asar: 'dsh-session/src/index.ts',
+  },
+  sessionTypes: {
+    tree: 'packages/core/session/src/types.ts',
+    asar: 'dsh-session/src/types.ts',
+  },
+  workspace: {
+    tree: 'packages/workspace/workspace/src/index.ts',
+    asar: 'dsh-workspace/src/index.ts',
+  },
 }
 
 const cache = new Map()
 
-/** 读一份 DSH 源码；缺失时跳过当前用例并返回 undefined。 */
-async function source(t, key) {
-  const path = join(DSH_SOURCE, SOURCES[key])
-  if (!existsSync(path)) {
-    t.skip(`未找到 DSH 源码（${DSH_SOURCE}），跳过；设 DSH_SOURCE 指向 deepseek-harness 检出目录可启用`)
-    return undefined
+/**
+ * 从 Electron asar 里读一个文件。头部是 V8 pickle：
+ * `[4][headerSize][payloadSize][jsonLength][JSON]`，文件数据从 `8 + headerSize` 起。
+ * @param asarPath - app.asar 绝对路径。
+ * @param innerPath - asar 内路径。
+ * @returns 文件文本；路径不存在时返回 undefined。
+ */
+async function readAsarFile(asarPath, innerPath) {
+  const handle = await open(asarPath, 'r')
+  try {
+    const head = Buffer.alloc(16)
+    await handle.read(head, 0, 16, 0)
+    const headerSize = head.readUInt32LE(4)
+    const jsonLength = headerSize - 8
+    if (jsonLength <= 0) return undefined
+    const headerBytes = Buffer.alloc(jsonLength)
+    await handle.read(headerBytes, 0, jsonLength, 16)
+    let node = JSON.parse(headerBytes.toString('utf8'))
+    for (const part of innerPath.split('/')) {
+      if (node === null || typeof node !== 'object') return undefined
+      node = node.files?.[part]
+    }
+    const offset = node === null || node === undefined ? undefined : node.offset
+    if (node === null || node === undefined || node.files !== undefined
+      || typeof node.size !== 'number'
+      || (typeof offset !== 'number' && typeof offset !== 'string')) return undefined
+    const data = Buffer.alloc(node.size)
+    await handle.read(data, 0, node.size, 8 + headerSize + Number(offset))
+    return data.toString('utf8')
+  } finally {
+    await handle.close()
   }
-  if (!cache.has(key)) cache.set(key, await readFile(path, 'utf8'))
-  return cache.get(key)
+}
+
+/**
+ * 读一份 DSH 源码。装了应用包就必须从包里读到——读不到是路径写错或包结构变了，
+ * 直接失败；只有应用包不存在时才回退源码检出，两者都没有则跳过。
+ */
+async function source(t, key) {
+  if (cache.has(key)) return cache.get(key)
+  const spec = SOURCES[key]
+  let text
+  if (existsSync(APP_ASAR)) {
+    text = await readAsarFile(APP_ASAR, ASAR_ROOT + spec.asar)
+    assert.ok(text !== undefined,
+      `运行中的 DSH 应用包里没有 ${ASAR_ROOT + spec.asar}；检查 SOURCES 的 asar 路径`)
+  } else {
+    const path = join(DSH_SOURCE, spec.tree)
+    if (existsSync(path)) text = await readFile(path, 'utf8')
+    if (text === undefined) {
+      t.skip(`未找到 DSH 源码（${APP_ASAR} 或 ${DSH_SOURCE}），跳过；设 DSH_ASAR / DSH_SOURCE 可启用`)
+      return undefined
+    }
+  }
+  cache.set(key, text)
+  return text
 }
 
 /** 当前目录名——三处命名里的第一个。 */
@@ -143,17 +226,25 @@ test('automatic 的合法取值包含 first-prompt', async (t) => {
     `automatic 取值变了：${declaration[1]}；本插件用的是 first-prompt`)
 })
 
-test('llm 服务暴露 stream(GenerateOptions)', async (t) => {
+test('llm 服务暴露 stream(GenerateOptions)，且仍带辅助调用标记 purpose', async (t) => {
   const src = await source(t, 'llmTypes')
   if (src === undefined) return
 
-  const options = /export interface GenerateOptions \{([\s\S]*?)\n\}/.exec(src)
-  assert.ok(options, '找不到 GenerateOptions 声明')
+  // 0.2.2 起这个接口带泛型参数（GenerateOptions<Purpose>），不再是裸接口名。
+  const options = /export interface GenerateOptions<[^>]*> \{([\s\S]*?)\n\}/.exec(src)
+  assert.ok(options, '找不到 GenerateOptions<Purpose> 声明；辅助调用的请求形状变了')
   for (const field of ['provider', 'model', 'reasoningEffort', 'messages', 'system', 'maxTokens', 'sessionId', 'purpose', 'signal']) {
     assert.ok(new RegExp(`\\b${field}\\??:`).test(options[1]), `GenerateOptions 缺少字段：${field}`)
   }
-  assert.ok(options[1].includes("'session-title'"),
-    'purpose 不再接受 session-title；辅助调用会被当成普通请求')
+  assert.match(options[1], /purpose\?: Purpose/,
+    'purpose 的写法变了；本插件的辅助调用标记需要重新确认')
+})
+
+test("purpose 'session-title' 仍由内置标题 provider 声明", async (t) => {
+  const src = await source(t, 'titleLlm')
+  if (src === undefined) return
+  assert.match(src, /interface LlmRequestPurposeMap \{[\s\S]{0,400}?'session-title':\s*true/,
+    "找不到 'session-title' 的用途声明；本插件传的辅助调用标记不再是官方用途")
 })
 
 test('辅助调用使用无身份的 RequestUserInput（不伪造 Message id 与 source）', async (t) => {
@@ -177,8 +268,8 @@ test('LlmRuntime 暴露 resolveModelInfo 与 prepareCall（能力解析 + 绑定
 
   assert.ok(/async resolveModelInfo\(\s*provider: string,\s*model: string,/.test(src),
     '找不到 LlmRuntime.resolveModelInfo(provider, model, signal)；无法查询推理档')
-  assert.ok(/async prepareCall\(config: LlmCallConfig, signal\?: AbortSignal\)/.test(src),
-    '找不到 LlmRuntime.prepareCall(config, signal)；能力解析与派发无法绑定到同一次注册')
+  assert.ok(/async prepareCall\(\s*config: LlmCallConfig,\s*signal\?: AbortSignal,\s*configure\?: ConfigureCall,\s*\): Promise<PreparedLlmCall>/.test(src),
+    'LlmRuntime.prepareCall 的前两个参数（config, signal）必须保持可选签名；0.2.2 起多了可选第三参 configure')
 
   const prepared = /export interface PreparedLlmCall \{([\s\S]*?)\n\}/.exec(src)
   assert.ok(prepared, '找不到 PreparedLlmCall 声明')
@@ -253,17 +344,30 @@ test('workspaceRegistry 暴露 archivedSessionIds 用于跳过归档会话', asy
   assert.ok(src.includes('archiveSession(sessionId: SessionId)'), 'archiveSession 签名变了')
 })
 
-test('标题字节预算不超过 profile 中 session-title 的 maxTitleBytes', async (t) => {
-  if (!existsSync(PROFILE_FILE)) {
-    t.skip(`未找到 profile（${PROFILE_FILE}），设 DSH_PROFILE_FILE 指向 profile 的 cordis.yml 可启用`)
+/**
+ * 取一份 patch 层里 session-title 行的 maxTitleBytes；没有配置时返回 undefined。
+ * 只沿该行更深缩进的行找，遇到下一个列表项（行首 `- id:`）即停止。
+ */
+function maxTitleBytesOf(yml) {
+  const match = /- id: session-title[\t ]*\n(?:[ \t]+[^\n]*\n)*?[ \t]+maxTitleBytes:[ \t]*(\d+)/.exec(yml)
+  return match === null ? undefined : Number(match[1])
+}
+
+test('标题字节预算不超过生效的 session-title maxTitleBytes', async (t) => {
+  // 生效顺序（docs/架构/dsh-插件系统.md「组合顺序」）：dsh-base 默认 < profile patch < $DSH_HOME patch。
+  let limit
+  for (const file of [HOME_PATCH, PROFILE_FILE]) {
+    if (limit === undefined && existsSync(file)) limit = maxTitleBytesOf(await readFile(file, 'utf8'))
+  }
+  if (limit === undefined) {
+    const base = await source(t, 'basePatch')
+    if (base === undefined) return
+    limit = maxTitleBytesOf(base)
+  }
+  if (limit === undefined) {
+    t.skip(`没找到生效的 maxTitleBytes（${HOME_PATCH} / ${PROFILE_FILE} / dsh-base 都没有），跳过`)
     return
   }
-  const yml = await readFile(PROFILE_FILE, 'utf8')
-  const limit = /maxTitleBytes:\s*(\d+)/.exec(yml)
-  if (limit === null) {
-    t.skip('profile 里没有 maxTitleBytes（session-title 行未配置？）')
-    return
-  }
-  assert.ok(MAX_TITLE_BYTES <= Number(limit[1]),
-    `本插件按 ${MAX_TITLE_BYTES} 字节组标题，profile 只接受 ${limit[1]} 字节，超出会被静默截断`)
+  assert.ok(MAX_TITLE_BYTES <= limit,
+    `本插件按 ${MAX_TITLE_BYTES} 字节组标题，生效配置只接受 ${limit} 字节，超出会被静默截断`)
 })

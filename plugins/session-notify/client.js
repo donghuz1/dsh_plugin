@@ -88,11 +88,17 @@ window.__ModuleLoader__.load({
       return text === '' ? undefined : truncate(text, MAX_REASON)
     }
 
-    /** 根会话才发完成通知；subagent 子会话的结束不是一次用户可感知的完成。 */
+    /**
+     * 根会话才发完成通知；subagent 子会话的结束不是一次用户可感知的完成。
+     *
+     * 判定读会话列表摘要 `SessionSummary.origin`（快照的 byId 行）。摘要上没有
+     * `parentSessionId`——那是扁平化列表项 `SessionListEntry` 的字段；带 `parentId`
+     * 的分叉会话仍是用户可见的主对话，照常提醒。
+     */
     function isRootSession(sessions, sessionId) {
       const row = sessions.list.getSnapshot().byId[sessionId]
       if (row === undefined) return false
-      return row.origin !== 'subagent' && row.parentSessionId === undefined
+      return row.origin !== 'subagent'
     }
 
     /** 当前页是否正在看这个会话；是则 pending 与完成都不需要再弹。 */

@@ -6,44 +6,120 @@
  * 用 `openSession` 之外的导航方法，都不会报错，只会让提醒不出现。这里逐个
  * 对照 DSH 源码校验。
  *
- * 注意：源码默认在 /Users/xdd/Code/project/self/deepseek-harness（与
- * session-title-rule 的契约测试一致）；本机运行时是 0.2.1-rc.3、源码检出是
- * 0.1.7-rc.2。源码缺失时相关用例显式跳过，其余用例照常执行。
+ * 源码优先从**运行中 DSH Desktop 的 app.asar** 读（随包发布的上游源码），做到
+ * 验证的是「现在跑着的那一版」（当前 0.2.2-rc.5）；没有应用包时回退到
+ * ../deepseek-harness 检出。两者都缺失则跳过。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { open, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { basename, dirname, join, resolve } from 'node:path'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DIR_NAME = basename(ROOT)
+/** 运行中 DSH Desktop 的安装包。 */
+const APP_ASAR = process.env.DSH_ASAR ?? '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar'
+/** 源码检出回退路径。 */
 const DSH_SOURCE = process.env.DSH_SOURCE ?? '/Users/xdd/Code/project/self/deepseek-harness'
+/** asar 内 @deepseek-ai 包的根。 */
+const ASAR_ROOT = 'dsh/node_modules/@deepseek-ai/'
 
-/** 本插件依赖的 DSH 权威源文件。 */
+/** 本插件依赖的 DSH 权威源文件：源码树路径与 asar 内路径。 */
 const SOURCES = {
-  uiSession: 'packages/client/ui-session/src/client/index.ts',
-  uiApprovalContract: 'packages/client/ui-approval/src/client/contract/slots.ts',
-  uiApproval: 'packages/client/ui-approval/src/client/index.ts',
-  uiQuestionsContract: 'packages/client/ui-user-questions/src/client/contract/slots.ts',
-  uiQuestions: 'packages/client/ui-user-questions/src/client/index.ts',
-  uiWorkspace: 'packages/client/ui-workspace/src/client/navigation.ts',
-  locale: 'packages/client/locale/src/client/index.ts',
-  sessionLineage: 'packages/api/session-controller/src/client/sessions/lineage.ts',
+  uiSession: {
+    tree: 'packages/client/ui-session/src/client/index.ts',
+    asar: 'dsh-client-ui-session/src/client/index.ts',
+  },
+  uiApprovalContract: {
+    tree: 'packages/client/ui-approval/src/client/contract/slots.ts',
+    asar: 'dsh-client-ui-approval/src/client/contract/slots.ts',
+  },
+  uiApproval: {
+    tree: 'packages/client/ui-approval/src/client/index.ts',
+    asar: 'dsh-client-ui-approval/src/client/index.ts',
+  },
+  uiQuestionsContract: {
+    tree: 'packages/client/ui-user-questions/src/client/contract/slots.ts',
+    asar: 'dsh-client-ui-user-questions/src/client/contract/slots.ts',
+  },
+  uiQuestions: {
+    tree: 'packages/client/ui-user-questions/src/client/index.ts',
+    asar: 'dsh-client-ui-user-questions/src/client/index.ts',
+  },
+  uiWorkspace: {
+    tree: 'packages/client/ui-workspace/src/client/navigation.ts',
+    asar: 'dsh-client-ui-workspace/src/client/navigation.ts',
+  },
+  locale: {
+    tree: 'packages/client/locale/src/client/index.ts',
+    asar: 'dsh-client-locale/src/client/index.ts',
+  },
+  sessionsService: {
+    tree: 'packages/api/session-controller/src/client/sessions/service.ts',
+    asar: 'dsh-api-session-controller/src/client/sessions/service.ts',
+  },
 }
 
 const cache = new Map()
 
-/** 读一份 DSH 源码；缺失时跳过当前用例并返回 undefined。 */
-async function source(t, key) {
-  const path = join(DSH_SOURCE, SOURCES[key])
-  if (!existsSync(path)) {
-    t.skip(`未找到 DSH 源码（${DSH_SOURCE}），跳过；设 DSH_SOURCE 指向 deepseek-harness 检出目录可启用`)
-    return undefined
+/**
+ * 从 Electron asar 里读一个文件。头部是 V8 pickle：
+ * `[4][headerSize][payloadSize][jsonLength][JSON]`，文件数据从 `8 + headerSize` 起。
+ * @param asarPath - app.asar 绝对路径。
+ * @param innerPath - asar 内路径。
+ * @returns 文件文本；路径不存在时返回 undefined。
+ */
+async function readAsarFile(asarPath, innerPath) {
+  const handle = await open(asarPath, 'r')
+  try {
+    const head = Buffer.alloc(16)
+    await handle.read(head, 0, 16, 0)
+    const headerSize = head.readUInt32LE(4)
+    const jsonLength = headerSize - 8
+    if (jsonLength <= 0) return undefined
+    const headerBytes = Buffer.alloc(jsonLength)
+    await handle.read(headerBytes, 0, jsonLength, 16)
+    let node = JSON.parse(headerBytes.toString('utf8'))
+    for (const part of innerPath.split('/')) {
+      if (node === null || typeof node !== 'object') return undefined
+      node = node.files?.[part]
+    }
+    const offset = node === null || node === undefined ? undefined : node.offset
+    if (node === null || node === undefined || node.files !== undefined
+      || typeof node.size !== 'number'
+      || (typeof offset !== 'number' && typeof offset !== 'string')) return undefined
+    const data = Buffer.alloc(node.size)
+    await handle.read(data, 0, node.size, 8 + headerSize + Number(offset))
+    return data.toString('utf8')
+  } finally {
+    await handle.close()
   }
-  if (!cache.has(key)) cache.set(key, await readFile(path, 'utf8'))
-  return cache.get(key)
+}
+
+/**
+ * 读一份 DSH 源码。装了应用包就必须从包里读到——读不到是路径写错或包结构变了，
+ * 直接失败；只有应用包不存在时才回退源码检出，两者都没有则跳过。
+ */
+async function source(t, key) {
+  if (cache.has(key)) return cache.get(key)
+  const spec = SOURCES[key]
+  let text
+  if (existsSync(APP_ASAR)) {
+    text = await readAsarFile(APP_ASAR, ASAR_ROOT + spec.asar)
+    assert.ok(text !== undefined,
+      `运行中的 DSH 应用包里没有 ${ASAR_ROOT + spec.asar}；检查 SOURCES 的 asar 路径`)
+  } else {
+    const path = join(DSH_SOURCE, spec.tree)
+    if (existsSync(path)) text = await readFile(path, 'utf8')
+    if (text === undefined) {
+      t.skip(`未找到 DSH 源码（${APP_ASAR} 或 ${DSH_SOURCE}），跳过；设 DSH_ASAR / DSH_SOURCE 可启用`)
+      return undefined
+    }
+  }
+  cache.set(key, text)
+  return text
 }
 
 test('目录名、包名、Loader 行 id 三处一致', async () => {
@@ -78,6 +154,8 @@ test('client.js 是生成物且带上真实包名', async () => {
   for (const marker of ['sessionStatus', 'pendingInteraction', 'running', 'Notification', 'uiWorkspace']) {
     assert.ok(client.includes(marker), `client.js 必须使用 ${marker}`)
   }
+  assert.match(client, /row\.origin !== 'subagent'/,
+    '完成提醒的根会话判定必须读 SessionSummary.origin')
 })
 
 test('locale 资源带 meta.title / meta.description', async () => {
@@ -95,6 +173,33 @@ test('icon 是有效 SVG 且不超过 256 KiB', async () => {
   assert.ok(icon.byteLength < 256 * 1024)
   assert.match(icon.toString('utf8'), /^<svg[\s>]/)
   assert.match(icon.toString('utf8'), /<\/svg>\s*$/)
+})
+
+test('manifest：dsh.client.inject 的包在运行版本里都存在', async (t) => {
+  if (!existsSync(APP_ASAR)) {
+    t.skip('未找到运行中的 DSH 应用包，跳过')
+    return
+  }
+  const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'))
+  for (const name of pkg.dsh.client.inject) {
+    const entry = await readAsarFile(APP_ASAR, `${ASAR_ROOT}${name.replace('@deepseek-ai/', '')}/package.json`)
+    assert.ok(entry !== undefined, `运行版本里缺少注入包 ${name}`)
+  }
+})
+
+test('运行中的 DSH 与 engines.dsh 同一版本段', async (t) => {
+  if (!existsSync(APP_ASAR)) {
+    t.skip('未找到运行中的 DSH 应用包，跳过')
+    return
+  }
+  const manifest = await readAsarFile(APP_ASAR, 'dsh/package.json')
+  assert.ok(manifest !== undefined, '运行中的 DSH 应用包里没有 dsh/package.json')
+  const runtime = JSON.parse(manifest)
+  const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'))
+  const caret = /^\^(\d+)\.(\d+)\./.exec(pkg.engines.dsh)
+  assert.ok(caret, 'engines.dsh 必须是 caret 范围')
+  assert.match(runtime.version, new RegExp(`^${caret[1]}\\.${caret[2]}\\.`),
+    `engines.dsh 声明的版本段与运行中的 ${runtime.version} 不一致`)
 })
 
 test('契约：uiSession 暴露 sessionStatus / adapter.current / pendingInteraction', async (t) => {
@@ -152,9 +257,16 @@ test('契约：locale 支持 register(ns, dicts) 与 bind(ns)', async (t) => {
   assert.match(text, /bind\(ns: string\): Translate/)
 })
 
-test('契约：会话列表摘要带 title', async (t) => {
-  const text = await source(t, 'sessionLineage')
+test('契约：会话摘要提供 title / origin / running（完成提醒的判定依据）', async (t) => {
+  const text = await source(t, 'sessionsService')
   if (text === undefined) return
-  assert.match(text, /export interface TitledSessionSummary extends SessionSummary/)
-  assert.match(text, /interface TitledSessionSummary[\s\S]{0,200}title/)
+  const summary = /export interface SessionSummary \{([\s\S]*?)\n\}/.exec(text)
+  assert.ok(summary, 'SessionSummary 必须存在')
+  for (const field of ['title?: string', "origin?: 'subagent'", 'running: boolean']) {
+    assert.ok(summary[1].includes(field), `SessionSummary 缺少 ${field}`)
+  }
+  const listState = /export interface SessionListState \{([\s\S]*?)\n\}/.exec(text)
+  assert.ok(listState, 'SessionListState 必须存在')
+  assert.match(listState[1], /byId: Record<SessionId, SessionSummary>/,
+    '会话列表快照不再按 byId 提供摘要；完成提醒取不到行')
 })
