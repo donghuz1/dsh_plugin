@@ -11,12 +11,12 @@
 
 ## 安装
 
-要求 DSH `^0.2.1-rc.2`（见 `package.json` 的 `engines.dsh`）；不满足时 `install_bundle` 会拒绝安装并回滚。插件注入 4 个客户端服务，版本过旧会缺服务而不加载。
+要求 DSH `^0.2.2-rc.5`（见 `package.json` 的 `engines.dsh`）；不满足时 `install_bundle` 会拒绝安装并回滚。插件注入 4 个客户端服务，版本过旧会缺服务而不加载。
 
 从 GitHub 安装已发布版本（其他人用这条）：
 
 ```
-plugin_manager install_bundle "git+https://github.com/donghuz1/dsh_plugin.git#session-notify-v1.0.0&path:/plugins/session-notify"
+plugin_manager install_bundle "git+https://github.com/donghuz1/dsh_plugin.git#session-notify-v0.2.2-rc.5&path:/plugins/session-notify"
 ```
 
 本地开发安装（传插件目录的绝对路径）：
@@ -33,7 +33,7 @@ plugin_manager install_bundle <插件目录绝对路径>
 
 - 信号源是 `ctx.uiSession.sessionStatus`，不是 `remote.$on('approval/request')`：后者已被 `ui-approval` 接管并等待用户作答，后注册的观察者收不到。
 - 所有 pending kind 按 `pending.key` 去重，一次等待只弹一次；当前正在看且页面可见/聚焦的会话不弹，页面隐藏或失焦时照常弹。
-- 完成提醒只覆盖根会话（跳过 `origin === 'subagent'` 的子会话）。
+- 完成提醒只覆盖根会话（跳过 `origin === 'subagent'` 的子会话）；带 `parentId` 的分叉会话照常提醒。
 - 完成文案是「本轮已结束」：`sessionStatus` 只有 `running` 布尔，不暴露 `turn/end.reason`，无法区分成功、失败与中止。
 - 通知由渲染层 `Notification` 发出：Desktop 的 Electron 主进程对非 media 权限放行，但这只是 Chromium 权限，macOS 的系统授权、专注模式仍可能拦截；浏览器访问时首次请求授权，拒绝则静默。
 - 点击通知：`window.focus()` + `ctx.get('uiWorkspace')?.openSession(sessionId)`（服务缺失或会话已归档时只聚焦）。
@@ -65,7 +65,7 @@ node --check client.js
 node --test 'test/*.test.mjs'
 ```
 
-契约测试默认读 `../deepseek-harness`（可用 `DSH_SOURCE` 覆盖）；源码不存在时相关用例显式跳过。
+契约测试优先读运行中 DSH Desktop 的 `app.asar`（可用 `DSH_ASAR` 覆盖），没有应用包时回退 `../deepseek-harness` 检出（`DSH_SOURCE`）；两者都缺失时相关用例显式跳过。
 
 ## 验证安装
 

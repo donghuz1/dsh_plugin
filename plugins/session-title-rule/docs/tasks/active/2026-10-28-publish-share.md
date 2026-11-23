@@ -8,9 +8,9 @@
 ## 约束与已确认
 
 - 仓库公开，GitHub 账号 `donghuz1`，本机 SSH 已确认可推送。
-- 版本 `1.0.0`，tag `session-title-rule-v1.0.0`。
-- 当前 DSH 运行时 `0.2.1-rc.3`；`engines.dsh` 取 `^0.2.1-rc.2`，安装时不满足由 `install_bundle` 拒绝。
-- 安装 spec：`git+https://github.com/donghuz1/dsh_plugin.git#session-title-rule-v1.0.0&path:/plugins/session-title-rule`。
+- 当前发布版本 `0.2.2-rc.5`，tag `session-title-rule-v0.2.2-rc.5`（旧 tag `session-title-rule-v1.0.0` 保留）。
+- 当前 DSH 运行时 `0.2.2-rc.5`；`engines.dsh` 取 `^0.2.2-rc.5`，安装时不满足由 `install_bundle` 拒绝。
+- 安装 spec：`git+https://github.com/donghuz1/dsh_plugin.git#session-title-rule-v0.2.2-rc.5&path:/plugins/session-title-rule`。
 - 升级没有原位通道：先 `remove_bundle`，再按新 tag 安装。
 
 ## 影响文件清单
@@ -37,4 +37,5 @@
 - 真实仓库验证：在空目录执行
   `pnpm add "git+https://github.com/donghuz1/dsh_plugin.git#session-title-rule-v1.0.0&path:/plugins/session-title-rule"` 成功；
   安装后的包名、`client.js` 模块 id、`engines.dsh` 与仓库一致。
+- 0.2.2-rc.5 重发：tag 与版本对齐 DSH `0.2.2-rc.5`，过程见 `2026-11-23-adapt-0.2.2-rc.5.md`。
 - 待验证：朋友机器上 `install_bundle` 后的标题行为。

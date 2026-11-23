@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-session-notify",
-  "version": "1.0.0",
+  "version": "0.2.2-rc.5",
   "private": true,
   "type": "module",
   "description": "审批、提问、计划确认与一轮结束时发送桌面系统通知",
@@ -17,7 +17,7 @@
     "directory": "plugins/session-notify"
   },
   "engines": {
-    "dsh": "^0.2.1-rc.2"
+    "dsh": "^0.2.2-rc.5"
   },
   "exports": {
     ".": "./index.js",
