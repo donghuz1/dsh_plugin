@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-session-activity",
-  "version": "0.2.1",
+  "version": "0.2.2-rc.5",
   "private": true,
   "type": "module",
   "description": "在侧栏列出运行中、待查看与今日会话，点一下跳到对应会话",
