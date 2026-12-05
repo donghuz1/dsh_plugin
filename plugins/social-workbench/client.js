@@ -372,6 +372,7 @@ window.__ModuleLoader__.load({
       const auth = authLabel(cliAccount)
       const totals = data?.totals ?? { posts: 0, digg: 0, comment: 0, share: 0, collect: 0 }
       const webTotals = data?.web?.totals ?? { works: 0, plays: 0, likes: 0, comments: 0, shares: 0, collects: 0, followerGain: 0 }
+      const dataAccountLabel = accounts.find(account => account.accountId === data?.webAccount)?.nickname ?? '—'
       const trendDays = (data?.web?.days?.length ?? 0) > 0
         ? data.web.days.map(day => ({ date: day.date, stats: { digg: day.stats.likes, comment: day.stats.comments, share: day.stats.shares, collect: day.stats.collects } }))
         : (data?.days ?? [])
@@ -458,6 +459,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'sw-account-id' }, `当前账号：${accountLabel}`),
             h('span', { className: 'sw-muted' }, `ego profile ${selectedAccount?.egoProfile ?? '—'}`),
             h('span', { className: 'sw-muted' }, `网页数据更新于 ${formatDateTime(data?.web?.totals?.updatedAt)}`),
+            h('span', { className: 'sw-muted' }, `服务端数据账号：${dataAccountLabel}`),
             h('span', { className: 'sw-muted' }, '底部 CLI 数据是另一个登录态，不随账号切换'),
           ),
           h('div', { className: 'sw-stats' },
