@@ -91,6 +91,30 @@ test('网页指标：作品与日汇总进入 dashboard.web', async t => {
   assert.equal(original.web.totals.plays, 120)
 })
 
+test('抖音账号绑定：同一 profile 只保留最新账号，网页数据可迁移', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'social-workbench-'))
+  const store = openStore(join(dir, 'test.sqlite'))
+  t.after(async () => {
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  store.upsertDouyinAccount({ accountId: 'acc-1', nickname: '账号一', egoProfile: 'profile-a' })
+  store.upsertWebWorks('douyin', [{ workKey: 'k1', title: '作品一', publishedAt: '2026-09-04T23:47:00+08:00', plays: 10, likes: 1, comments: 0, shares: 0, collects: 0, scrapeRate: '', followerGain: 0, rawMetrics: {} }], 'profile-a')
+  store.renameWebAccount('douyin', 'profile-a', 'acc-1')
+  const dashboard = buildDashboard(store, 'douyin', 'acc-1')
+  assert.equal(dashboard.web.works.length, 1)
+  assert.equal(dashboard.web.totals.plays, 10)
+
+  // 同一 profile 重新绑定另一个账号：旧绑定被移除。
+  store.upsertDouyinAccount({ accountId: 'acc-2', nickname: '账号二', egoProfile: 'profile-a' })
+  const accounts = store.readDouyinAccounts()
+  assert.equal(accounts.length, 1)
+  assert.equal(accounts[0].accountId, 'acc-2')
+  assert.equal(store.getDouyinAccount('acc-2').nickname, '账号二')
+  store.removeDouyinAccount('acc-2')
+  assert.equal(store.readDouyinAccounts().length, 0)
+})
+
 test('同步记录：start/finish 可读回', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'social-workbench-'))
   const store = openStore(join(dir, 'test.sqlite'))

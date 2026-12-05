@@ -115,9 +115,11 @@
 - 已完成：创作中心网页指标采集（18 条作品，播放 1793 / 赞 75 / 评 2 / 藏 3 / 吸粉 0），存入 `web_works` + `web_daily`，看板新增播放/吸粉卡片与网页作品表。
 - 已完成：Host 路由 `/api/social-workbench/douyin/web-sync` 与 `/douyin/image-note`；工作台「同步网页」按钮与「发布图文」表单；发布有二次确认、默认草稿。
 - 已完成：抖音页拆成「看板 / 发布图文」两个页签；发布页支持系统文件选择、缩略图预览、ego profile 选择；新增 `ego-profiles` 与 multipart 上传路由。
-- 已完成：多账号基础——页面顶部「账号」下拉来自 ego profile；网页指标按 `account` 分表存储与展示（旧数据迁移到 `dsh-social`）；`GET /ego-profiles`、dashboard/web-sync 均带 account。
-- 限制：CLI 只读数据仍为单账号（官方 CLI 一次只能登一个号）；账号的增删改名当前在 ego 里完成，面板只做选择。
-- 待验证：本次新增 Host 路由需要再重启一次应用；重启后实测文件选择上传、profile 列表和账号切换。
+- 已完成：多账号改为**抖音账号**模型——`douyin_accounts` 存 sec_uid/nickname/抖音号/头像/粉丝与绑定的 ego profile；通过创作中心 `user/info` 检测绑定；网页指标按抖音账号分表，旧数据迁移到当前账号。
+- 已完成：未绑定账号时的初始化引导（3 步说明 + profile 选择 + 检测并绑定）与「账号」页签（列表/添加/移除）。
+- 已完成：Host 路由 `/accounts`、`/accounts/detect`、`/accounts/bind`、`/accounts/remove`；dashboard/web-sync/image-note 改为按 accountId 解析绑定 profile。
+- 限制：CLI 只读数据仍为单账号（官方 CLI 一次只能登一个号）。
+- 待验证：本轮新增 Host 路由需要重启应用；重启后实测引导、账号切换、文件上传与草稿。
 - 待办：发布后自动回读作品/指标；草稿列表与清理；首跑仅自己可见策略固化。
 
 ## 待确认

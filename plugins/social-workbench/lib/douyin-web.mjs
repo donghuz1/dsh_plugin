@@ -236,3 +236,54 @@ export async function collectCreatorWorks(options) {
   }), { works: 0, plays: 0, likes: 0, comments: 0, shares: 0, collects: 0, followerGain: 0 })
   return { ok: true, works, totals, collectedAt: new Date().toISOString() }
 }
+
+/** 生成读取当前登录抖音账号信息的 ego 脚本。 */
+function buildAccountInfoScript(profileId) {
+  const space = `dsh-social-account-${Date.now()}`
+  return `
+const task = await taskSpace(${JSON.stringify(space)}, { profileId: ${JSON.stringify(profileId)} })
+try {
+  const page = task.page('p1')
+  await page.goto('https://creator.douyin.com/creator-micro/content/manage')
+  await page.waitForTimeout(3000)
+  const payload = await page.evaluate(async () => {
+    const response = await fetch('/web/api/media/user/info/', { credentials: 'include' })
+    const body = await response.json().catch(() => null)
+    return { status: response.status, body }
+  })
+  console.log(${JSON.stringify(EGO_MARKER)} + JSON.stringify({ ok: true, ...payload }))
+  await task.finish({ keep: [] })
+} catch (error) {
+  await task.finish({ keep: [] }).catch(() => {})
+  console.log(${JSON.stringify(EGO_MARKER)} + JSON.stringify({ ok: false, error: String(error && error.message ? error.message : error) }))
+}
+`
+}
+
+/** 把 user/info 响应归一化为账号。 */
+export function normalizeDouyinAccount(payload) {
+  const user = payload?.body?.user
+  if (payload?.status !== 200 || user === null || typeof user !== 'object') {
+    throw new Error('未登录抖音创作中心，或无法读取账号信息；请先在 ego 里登录后重试')
+  }
+  const accountId = user.sec_uid ?? user.uid ?? user.short_id
+  if (typeof accountId !== 'string' || accountId === '') throw new Error('抖音账号缺少稳定标识（sec_uid）')
+  return {
+    accountId,
+    nickname: typeof user.nickname === 'string' ? user.nickname : '',
+    shortId: user.short_id !== undefined && user.short_id !== null ? String(user.short_id) : '',
+    avatar: user.avatar_larger?.url_list?.[0] ?? user.avatar_thumb?.url_list?.[0] ?? '',
+    followerCount: Number(user.follower_count ?? 0),
+    awemeCount: Number(user.aweme_count ?? 0),
+  }
+}
+
+/** 读取指定 ego profile 当前登录的抖音账号。 */
+export async function detectDouyinAccount(options) {
+  if (typeof options?.profileId !== 'string' || options.profileId === '') throw new Error('缺少 ego profileId')
+  const result = await runEgoScript(buildAccountInfoScript(options.profileId), {
+    timeout: options.timeout ?? 120_000,
+  })
+  if (result.ok !== true) throw new Error(result.error ?? '抖音账号检测失败')
+  return normalizeDouyinAccount(result)
+}

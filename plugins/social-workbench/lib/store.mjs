@@ -63,6 +63,18 @@ CREATE TABLE IF NOT EXISTS web_works (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (platform, work_key)
 );
+CREATE TABLE IF NOT EXISTS douyin_accounts (
+  account_id TEXT PRIMARY KEY,
+  nickname TEXT,
+  short_id TEXT,
+  avatar TEXT,
+  follower_count INTEGER NOT NULL DEFAULT 0,
+  aweme_count INTEGER NOT NULL DEFAULT 0,
+  ego_profile TEXT NOT NULL,
+  auth_status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS web_works_account (
   platform TEXT NOT NULL,
   account TEXT NOT NULL,
@@ -320,6 +332,77 @@ export function openStore(file) {
           collect: Number(row.collect),
         },
       }))
+    },
+    upsertDouyinAccount(account) {
+      const now = new Date().toISOString()
+      db.prepare('DELETE FROM douyin_accounts WHERE ego_profile = ? AND account_id <> ?').run(account.egoProfile, account.accountId)
+      db.prepare(`
+        INSERT INTO douyin_accounts (account_id, nickname, short_id, avatar, follower_count, aweme_count, ego_profile, auth_status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+        ON CONFLICT(account_id) DO UPDATE SET
+          nickname = excluded.nickname,
+          short_id = excluded.short_id,
+          avatar = excluded.avatar,
+          follower_count = excluded.follower_count,
+          aweme_count = excluded.aweme_count,
+          ego_profile = excluded.ego_profile,
+          auth_status = 'active',
+          updated_at = excluded.updated_at
+      `).run(
+        account.accountId,
+        account.nickname ?? '',
+        account.shortId ?? '',
+        account.avatar ?? '',
+        Number(account.followerCount ?? 0),
+        Number(account.awemeCount ?? 0),
+        account.egoProfile,
+        now,
+        now,
+      )
+      return account.accountId
+    },
+    readDouyinAccounts() {
+      return db.prepare(`
+        SELECT account_id, nickname, short_id, avatar, follower_count, aweme_count, ego_profile, auth_status, created_at, updated_at
+        FROM douyin_accounts ORDER BY created_at ASC
+      `).all().map(row => ({
+        accountId: row.account_id,
+        nickname: row.nickname,
+        shortId: row.short_id,
+        avatar: row.avatar,
+        followerCount: Number(row.follower_count),
+        awemeCount: Number(row.aweme_count),
+        egoProfile: row.ego_profile,
+        authStatus: row.auth_status,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }))
+    },
+    getDouyinAccount(accountId) {
+      const row = db.prepare('SELECT * FROM douyin_accounts WHERE account_id = ?').get(accountId)
+      if (row === undefined) return null
+      return {
+        accountId: row.account_id,
+        nickname: row.nickname,
+        shortId: row.short_id,
+        avatar: row.avatar,
+        followerCount: Number(row.follower_count),
+        awemeCount: Number(row.aweme_count),
+        egoProfile: row.ego_profile,
+        authStatus: row.auth_status,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }
+    },
+    removeDouyinAccount(accountId) {
+      db.prepare('DELETE FROM douyin_accounts WHERE account_id = ?').run(accountId)
+    },
+    renameWebAccount(platform, fromAccount, toAccount) {
+      if (fromAccount === toAccount) return
+      const target = Number(db.prepare('SELECT COUNT(*) AS c FROM web_works_account WHERE platform = ? AND account = ?').get(platform, toAccount).c ?? 0)
+      if (target > 0) return
+      db.prepare('UPDATE web_works_account SET account = ? WHERE platform = ? AND account = ?').run(toAccount, platform, fromAccount)
+      db.prepare('UPDATE web_daily_account SET account = ? WHERE platform = ? AND account = ?').run(toAccount, platform, fromAccount)
     },
     upsertWebWorks(platform, works, account = 'dsh-social') {
       const now = new Date().toISOString()

@@ -102,10 +102,16 @@ window.__ModuleLoader__.load({
       const [syncing, setSyncing] = React.useState(false)
       const [webSyncing, setWebSyncing] = React.useState(false)
       const [view, setView] = React.useState('dashboard')
-      const [account, setAccount] = React.useState(() => {
-        try { return localStorage.getItem('dsh.social.account') ?? 'dsh-social' } catch { return 'dsh-social' }
+      const [accountId, setAccountId] = React.useState(() => {
+        try { return localStorage.getItem('dsh.social.accountId') ?? '' } catch { return '' }
       })
+      const [accounts, setAccounts] = React.useState([])
+      const [accountsLoaded, setAccountsLoaded] = React.useState(false)
       const [profiles, setProfiles] = React.useState([])
+      const [bindProfile, setBindProfile] = React.useState('dsh-social')
+      const [binding, setBinding] = React.useState(false)
+      const [bindError, setBindError] = React.useState(null)
+      const [bindMessage, setBindMessage] = React.useState(null)
       const [compose, setCompose] = React.useState({
         files: [],
         images: '',
@@ -133,27 +139,45 @@ window.__ModuleLoader__.load({
           .then(result => {
             if (result?.ok !== true || !Array.isArray(result.profiles)) return
             setProfiles(result.profiles)
-            setAccount(current => result.profiles.some(profile => profile.name === current)
+            setBindProfile(current => result.profiles.some(profile => profile.name === current)
               ? current
               : (result.profiles.find(profile => profile.name === 'dsh-social')?.name ?? result.profiles[0]?.name ?? current))
           })
           .catch(() => {})
       }, [])
 
+      const refreshAccounts = React.useCallback(async () => {
+        try {
+          const response = await fetch(`${API}/accounts`, { headers: { accept: 'application/json' } })
+          const result = await response.json().catch(() => null)
+          if (!response.ok || result?.ok !== true) throw new Error(result?.error ?? `账号读取失败（HTTP ${response.status}）`)
+          setAccounts(result.accounts)
+          setAccountId(current => result.accounts.some(account => account.accountId === current)
+            ? current
+            : (result.accounts[0]?.accountId ?? ''))
+        } catch (error) {
+          setState(current => ({ ...current, status: 'error', error: error instanceof Error ? error.message : String(error) }))
+        } finally {
+          setAccountsLoaded(true)
+        }
+      }, [])
+
+      React.useEffect(() => { void refreshAccounts() }, [refreshAccounts])
+
       React.useEffect(() => {
-        try { localStorage.setItem('dsh.social.account', account) } catch {}
-      }, [account])
+        try { localStorage.setItem('dsh.social.accountId', accountId) } catch {}
+      }, [accountId])
 
       const load = React.useCallback(async () => {
         try {
-          const response = await fetch(`${API}/dashboard?account=${encodeURIComponent(account)}`, { headers: { accept: 'application/json' } })
+          const response = await fetch(`${API}/dashboard?account=${encodeURIComponent(accountId)}`, { headers: { accept: 'application/json' } })
           if (!response.ok) throw new Error(`读取失败（HTTP ${response.status}）`)
           const data = await response.json()
           if (alive.current) setState({ status: 'ready', data, error: null })
         } catch (error) {
           if (alive.current) setState({ status: 'error', data: null, error: error instanceof Error ? error.message : String(error) })
         }
-      }, [account])
+      }, [accountId])
 
       React.useEffect(() => {
         void load()
@@ -179,7 +203,8 @@ window.__ModuleLoader__.load({
       const syncWeb = React.useCallback(async () => {
         setWebSyncing(true)
         try {
-          const response = await fetch(`${API}/douyin/web-sync?account=${encodeURIComponent(account)}`, { method: 'POST', headers: { accept: 'application/json' } })
+          if (accountId === '') throw new Error('请先绑定抖音账号')
+          const response = await fetch(`${API}/douyin/web-sync?account=${encodeURIComponent(accountId)}`, { method: 'POST', headers: { accept: 'application/json' } })
           const result = await response.json().catch(() => null)
           if (!response.ok) throw new Error(result?.error ?? `网页同步失败（HTTP ${response.status}）`)
           await load()
@@ -188,7 +213,7 @@ window.__ModuleLoader__.load({
         } finally {
           setWebSyncing(false)
         }
-      }, [load])
+      }, [accountId, load])
 
       const updateCompose = React.useCallback(field => event => {
         const value = event.target.value
@@ -233,7 +258,7 @@ window.__ModuleLoader__.load({
             form.append('topics', compose.topics)
             form.append('visibility', compose.visibility)
             form.append('mode', compose.mode)
-            form.append('profile', account)
+            form.append('account', accountId)
             response = await fetch(`${API}/douyin/image-note`, { method: 'POST', body: form })
           } else {
             response = await fetch(`${API}/douyin/image-note`, {
@@ -246,7 +271,7 @@ window.__ModuleLoader__.load({
                 topics: compose.topics.split(',').map(value => value.trim()).filter(Boolean),
                 visibility: compose.visibility,
                 mode: compose.mode,
-                profile: account,
+                account: accountId,
               }),
             })
           }
@@ -260,7 +285,80 @@ window.__ModuleLoader__.load({
         } catch (error) {
           setCompose(current => ({ ...current, busy: false, error: error instanceof Error ? error.message : String(error) }))
         }
-      }, [compose, account, load])
+      }, [compose, accountId, load])
+
+      const bindAccount = React.useCallback(async () => {
+        setBinding(true)
+        setBindError(null)
+        setBindMessage(null)
+        try {
+          const response = await fetch(`${API}/accounts/bind`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ profile: bindProfile }),
+          })
+          const result = await response.json().catch(() => null)
+          if (!response.ok || result?.ok !== true) throw new Error(result?.error ?? `绑定失败（HTTP ${response.status}）`)
+          setAccounts(result.accounts)
+          const bound = result.accounts.find(account => account.accountId === result.account.accountId)
+          setAccountId(bound?.accountId ?? result.accounts[0]?.accountId ?? '')
+          setBindMessage(`已绑定：${result.account.nickname || result.account.shortId || result.account.accountId}`)
+          await load()
+        } catch (error) {
+          setBindError(error instanceof Error ? error.message : String(error))
+        } finally {
+          setBinding(false)
+        }
+      }, [bindProfile, load])
+
+      const removeAccount = React.useCallback(async id => {
+        if (!window.confirm('移除这个抖音账号绑定？不会退出浏览器登录。')) return
+        try {
+          const response = await fetch(`${API}/accounts/remove`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ accountId: id }),
+          })
+          const result = await response.json().catch(() => null)
+          if (!response.ok || result?.ok !== true) throw new Error(result?.error ?? `移除失败（HTTP ${response.status}）`)
+          setAccounts(result.accounts)
+          setAccountId(current => (current === id ? (result.accounts[0]?.accountId ?? '') : current))
+        } catch (error) {
+          setState(current => ({ ...current, status: 'error', error: error instanceof Error ? error.message : String(error) }))
+        }
+      }, [])
+
+      const selectedAccount = accounts.find(item => item.accountId === accountId) ?? null
+      const accountLabel = selectedAccount?.nickname || (accountsLoaded ? (accounts.length === 0 ? '未绑定' : '未选择') : '加载中')
+      const needsOnboarding = accountsLoaded && accounts.length === 0
+
+      const renderBindForm = () => h('div', { className: 'sw-bind-form' },
+        h('label', { className: 'sw-field' },
+          h('span', null, 'ego profile（该 profile 里要已登录抖音创作中心）'),
+          h('select', {
+            className: 'sw-input',
+            value: bindProfile,
+            onChange: event => setBindProfile(event.target.value),
+          }, profiles.length === 0
+            ? h('option', { value: bindProfile }, bindProfile)
+            : profiles.map(profile => h('option', { key: profile.id, value: profile.name }, profile.name))),
+        ),
+        h('div', { className: 'sw-form-actions' },
+          h('button', {
+            className: 'sw-button',
+            type: 'button',
+            disabled: binding,
+            onClick: () => { void bindAccount() },
+          }, binding ? '检测中…' : '检测并绑定'),
+          bindMessage === null ? null : h('span', { className: 'sw-ok' }, bindMessage),
+          bindError === null ? null : h('span', { className: 'sw-error-inline' }, bindError),
+          h('button', {
+            className: 'sw-button sw-button-ghost',
+            type: 'button',
+            onClick: () => { void refreshAccounts() },
+          }, '刷新账号'),
+        ),
+      )
 
       const data = state.data
       const cliAccount = data?.account ?? null
@@ -269,21 +367,29 @@ window.__ModuleLoader__.load({
       const webTotals = data?.web?.totals ?? { plays: 0, followerGain: 0, works: 0 }
       const lastRun = data?.lastRun ?? null
 
-      return h('div', { className: `sw-page${view === 'compose' ? ' sw-compose-mode' : ''}` },
+      return h('div', { className: `sw-page${view === 'compose' ? ' sw-compose-mode' : ''}${view === 'accounts' ? ' sw-accounts-mode' : ''}${needsOnboarding ? ' sw-onboarding-mode' : ''}` },
         h('header', { className: 'sw-header' },
           h('div', null,
             h('h1', { className: 'sw-title' }, '社交工作台'),
-            h('p', { className: 'sw-subtitle' }, `抖音 · 官方 CLI + 创作中心网页 · 账号 ${account}`),
+            h('p', { className: 'sw-subtitle' }, `抖音 · 当前账号 ${accountLabel}`),
           ),
           h('div', { className: 'sw-actions' },
-            h('label', { className: 'sw-account-select' },
-              h('span', { className: 'sw-muted' }, '账号'),
+            accounts.length === 0 ? null : h('label', { className: 'sw-account-select' },
+              h('span', { className: 'sw-muted' }, '抖音账号'),
               h('select', {
                 className: 'sw-input sw-input-compact',
-                value: account,
-                onChange: event => setAccount(event.target.value),
-              }, (profiles.length > 0 ? profiles : [{ name: account }]).map(profile => h('option', { key: profile.name, value: profile.name }, profile.name))),
+                value: accountId,
+                onChange: event => setAccountId(event.target.value),
+              }, accounts.map(account => h('option', {
+                key: account.accountId,
+                value: account.accountId,
+              }, account.nickname || account.shortId || account.accountId.slice(0, 8)))),
             ),
+            h('button', {
+              className: 'sw-button sw-button-ghost',
+              type: 'button',
+              onClick: () => setView('accounts'),
+            }, accounts.length === 0 ? '绑定账号' : '账号'),
             h('button', {
               className: 'sw-button sw-button-ghost',
               type: 'button',
@@ -321,6 +427,11 @@ window.__ModuleLoader__.load({
             type: 'button',
             onClick: () => setView('compose'),
           }, '发布图文'),
+          h('button', {
+            className: `sw-tab${view === 'accounts' ? ' sw-tab-active' : ''}`,
+            type: 'button',
+            onClick: () => setView('accounts'),
+          }, '账号'),
         ),
 
         state.status === 'error' ? h('div', { className: 'sw-error sw-dashboard-only' }, state.error) : null,
@@ -407,6 +518,39 @@ window.__ModuleLoader__.load({
                 )),
                 data.posts.length >= 30 ? h('div', { className: 'sw-empty-inline' }, '只展示最近 30 条作品。') : null,
               ),
+        ),
+
+        needsOnboarding ? h('section', { className: 'sw-card sw-onboarding-only' },
+          h('h2', { className: 'sw-section-title' }, '绑定你的第一个抖音账号'),
+          h('ol', { className: 'sw-steps' },
+            h('li', null, '在 ego 里打开一个 profile，访问 creator.douyin.com 并登录抖音（建议用副号）。'),
+            h('li', null, '回到这里选择该 profile，点「检测并绑定」。'),
+            h('li', null, '绑定后可在「账号」页签继续添加更多抖音账号。'),
+          ),
+          renderBindForm(),
+        ) : null,
+
+        h('section', { className: 'sw-card sw-accounts-only' },
+          h('h2', { className: 'sw-section-title' }, '抖音账号'),
+          accounts.length === 0
+            ? h('div', { className: 'sw-empty' }, '还没有绑定账号。')
+            : h('div', { className: 'sw-account-list' },
+              accounts.map(account => h('div', { key: account.accountId, className: 'sw-account-row' },
+                account.avatar === '' ? h('span', { className: 'sw-avatar sw-avatar-fallback' }, (account.nickname || '抖')[0]) : h('img', { className: 'sw-avatar', src: account.avatar, alt: '' }),
+                h('div', { className: 'sw-account-meta' },
+                  h('div', { className: 'sw-account-name' }, account.nickname || account.shortId || account.accountId),
+                  h('div', { className: 'sw-muted' }, `抖音号 ${account.shortId || '—'} · ego profile ${account.egoProfile} · 粉丝 ${formatNumber(account.followerCount)}`),
+                ),
+                h('button', {
+                  className: 'sw-button sw-button-ghost',
+                  type: 'button',
+                  onClick: () => { void removeAccount(account.accountId) },
+                }, '移除绑定'),
+              )),
+            ),
+          h('h3', { className: 'sw-section-title sw-section-sub' }, '添加抖音账号'),
+          h('p', { className: 'sw-muted' }, '先在一个新的 ego profile 里登录另一个抖音号，再回来绑定。'),
+          renderBindForm(),
         ),
 
         h('section', { className: 'sw-card sw-compose-only' },
@@ -594,6 +738,20 @@ const CSS = `
 .sw-empty, .sw-empty-inline { color: var(--dsw-alias-label-secondary); padding: 16px 0; }
 .sw-empty-inline { padding: 8px 0; }
 .sw-error { border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; }
+.sw-onboarding-only, .sw-accounts-only { display: none; }
+.sw-onboarding-mode .sw-onboarding-only { display: block; }
+.sw-onboarding-mode .sw-dashboard-only, .sw-onboarding-mode .sw-tabs, .sw-onboarding-mode .sw-compose-only { display: none; }
+.sw-accounts-mode .sw-accounts-only { display: block; }
+.sw-accounts-mode .sw-dashboard-only, .sw-accounts-mode .sw-compose-only { display: none; }
+.sw-steps { margin: 8px 0 14px; padding-left: 20px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.8; }
+.sw-bind-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 520px; }
+.sw-account-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.sw-account-row { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
+.sw-avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; background: var(--dsw-alias-bg-layer-1); }
+.sw-avatar-fallback { display: inline-flex; align-items: center; justify-content: center; font-size: 16px; color: var(--dsw-alias-label-secondary); }
+.sw-account-meta { flex: 1; min-width: 0; }
+.sw-account-name { font-weight: 600; font-size: 13px; }
+.sw-section-sub { margin-top: 4px; }
 .sw-tabs { display: flex; gap: 4px; margin: -4px 0 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .sw-tab { border: none; background: transparent; color: var(--dsw-alias-label-secondary); padding: 6px 12px; font-size: 13px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .sw-tab-active { color: var(--dsw-alias-label-primary); border-bottom-color: var(--dsw-alias-brand-primary); }

@@ -34,7 +34,8 @@ node bin/douyin-web-sync.mjs --profile dsh-social
 
 抖音页有「看板 / 发布图文」两个页签。发布页支持系统文件选择与本地缩略图预览，也可粘贴绝对路径；动作可选「存草稿」或「直接发布」，发布前有二次确认，建议先用「仅自己可见」验证。
 
-多账号：顶部「账号」下拉来自 ego profile；网页指标按账号分开存储与展示。新增账号的方式是在 ego 里建 profile 并登录抖音，之后下拉里自动出现。CLI 只读数据仍是单账号（官方 CLI 一次只能登一个号）。
+多账号：账号是**抖音账号**（sec_uid/nickname/抖音号/头像/粉丝），不是 ego profile。绑定方式：在某个 ego profile 里登录抖音创作中心，然后在工作台选择该 profile 点「检测并绑定」。顶部下拉按抖音昵称切换；网页指标按抖音账号分开存储。未绑定任何账号时，工作台显示初始化引导。
+CLI 只读数据仍是单账号（官方 CLI 一次只能登一个号）。
 
 ## P1 图文草稿
 
@@ -46,6 +47,15 @@ node bin/douyin-draft.mjs \
 ```
 
 默认点「暂存离开」存草稿，不动发布按钮；加 `--publish` 才会真正发布。抖音的草稿会以「上次未发布的图文」出现在发布页，而不是内容管理的列表里。
+
+## 账号命令（P1）
+
+```bash
+node bin/social-cli.mjs accounts                              # 已绑定的抖音账号
+node bin/social-cli.mjs account-detect --profile dsh-social   # 检测该 profile 当前登录的抖音号
+node bin/social-cli.mjs account-bind --profile dsh-social     # 检测并绑定
+node bin/social-cli.mjs web-sync --account <accountId>        # 按抖音账号同步网页指标
+```
 
 ## P1 环境体检
 

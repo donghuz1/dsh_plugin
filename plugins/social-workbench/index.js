@@ -10,7 +10,7 @@ import path from 'node:path'
 
 import { dataDir, databaseFile, ensureDataDir } from './lib/config.mjs'
 import { buildDashboard, formatReport } from './lib/dashboard.mjs'
-import { collectCreatorWorks, publishImageNote } from './lib/douyin-web.mjs'
+import { collectCreatorWorks, detectDouyinAccount, publishImageNote } from './lib/douyin-web.mjs'
 import { listEgoProfiles, resolveEgoProfile, resolveProfileId } from './lib/ego.mjs'
 import { openStore } from './lib/store.mjs'
 import { ensureFresh, syncDouyin } from './lib/sync.mjs'
@@ -44,8 +44,9 @@ export function apply(ctx) {
 
   route(`${API}/dashboard`, ['GET'], async request => {
     try {
-      const account = new URL(request.url).searchParams.get('account') ?? egoProfileName()
-      return json(buildDashboard(store, 'douyin', account))
+      const requested = new URL(request.url).searchParams.get('account')
+      const fallback = store.readDouyinAccounts()[0]?.accountId ?? 'unbound'
+      return json(buildDashboard(store, 'douyin', requested === null || requested === '' ? fallback : requested))
     } catch (error) {
       ctx.logger?.warn?.('social-workbench: dashboard failed', error)
       return json({ ok: false, error: messageOf(error) }, 500)
@@ -64,15 +65,61 @@ export function apply(ctx) {
 
   route(`${API}/douyin/web-sync`, ['POST'], async request => {
     try {
-      const requested = new URL(request.url).searchParams.get('account') ?? egoProfileName()
-      const profile = await resolveEgoProfile(requested)
+      const requested = new URL(request.url).searchParams.get('account')
+      const account = requested === null || requested === '' ? store.readDouyinAccounts()[0] : store.getDouyinAccount(requested)
+      if (account === null || account === undefined) throw new Error('尚未绑定抖音账号')
+      const profile = await resolveEgoProfile(account.egoProfile)
       const result = await collectCreatorWorks({ profileId: profile.id })
-      store.upsertWebWorks('douyin', result.works, profile.name)
-      const date = store.recordWebDaily('douyin', result.totals, profile.name)
-      return json({ ok: true, account: profile.name, date, works: result.works.length, totals: result.totals })
+      store.upsertWebWorks('douyin', result.works, account.accountId)
+      const date = store.recordWebDaily('douyin', result.totals, account.accountId)
+      return json({ ok: true, account: account.accountId, nickname: account.nickname, date, works: result.works.length, totals: result.totals })
     } catch (error) {
       ctx.logger?.warn?.('social-workbench: web sync failed', error)
       return json({ ok: false, error: messageOf(error) }, 500)
+    }
+  })
+
+  route(`${API}/accounts`, ['GET'], async () => {
+    try {
+      return json({ ok: true, accounts: store.readDouyinAccounts() })
+    } catch (error) {
+      return json({ ok: false, error: messageOf(error) }, 500)
+    }
+  })
+
+  route(`${API}/accounts/detect`, ['POST'], async request => {
+    try {
+      const body = await request.json()
+      const profile = await resolveEgoProfile(String(body.profile ?? egoProfileName()))
+      const account = await detectDouyinAccount({ profileId: profile.id })
+      return json({ ok: true, profile: profile.name, account })
+    } catch (error) {
+      return json({ ok: false, error: messageOf(error) }, 400)
+    }
+  })
+
+  route(`${API}/accounts/bind`, ['POST'], async request => {
+    try {
+      const body = await request.json()
+      const profile = await resolveEgoProfile(String(body.profile ?? egoProfileName()))
+      const account = await detectDouyinAccount({ profileId: profile.id })
+      store.upsertDouyinAccount({ ...account, egoProfile: profile.name })
+      store.renameWebAccount('douyin', profile.name, account.accountId)
+      return json({ ok: true, account, accounts: store.readDouyinAccounts() })
+    } catch (error) {
+      return json({ ok: false, error: messageOf(error) }, 400)
+    }
+  })
+
+  route(`${API}/accounts/remove`, ['POST'], async request => {
+    try {
+      const body = await request.json()
+      const accountId = String(body.accountId ?? '')
+      if (accountId === '') throw new Error('缺少 accountId')
+      store.removeDouyinAccount(accountId)
+      return json({ ok: true, accounts: store.readDouyinAccounts() })
+    } catch (error) {
+      return json({ ok: false, error: messageOf(error) }, 400)
     }
   })
 
@@ -113,14 +160,21 @@ export function apply(ctx) {
             visibility: String(form.get('visibility') ?? 'private'),
             mode: String(form.get('mode') ?? 'draft'),
           }
-          const profileId = await resolveProfileId(String(form.get('profile') ?? egoProfileName()))
+          const accountId = String(form.get('account') ?? '')
+          const account = accountId === '' ? store.readDouyinAccounts()[0] : store.getDouyinAccount(accountId)
+          if (account === null || account === undefined) throw new Error('尚未绑定抖音账号')
+          const profileId = await resolveProfileId(account.egoProfile)
           result = await publishImageNote(input, { profileId })
         } finally {
           await fs.rm(directory, { recursive: true, force: true }).catch(() => {})
         }
       } else {
         const body = await request.json()
-        const profileId = await resolveProfileId(body.profile ?? egoProfileName())
+        const account = body.account === undefined || body.account === ''
+          ? store.readDouyinAccounts()[0]
+          : store.getDouyinAccount(String(body.account))
+        if (account === null || account === undefined) throw new Error('尚未绑定抖音账号')
+        const profileId = await resolveProfileId(account.egoProfile)
         result = await publishImageNote(body, { profileId })
       }
       return json(result, result.ok === true ? 200 : 400)
