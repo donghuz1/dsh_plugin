@@ -14,7 +14,7 @@
  * 每次尝试的结局另写进 `<dsh home>/session-title-rule/attempts.jsonl`：服务只
  * 写一条不落盘的 warn，没有这份记录就无法把 fallback 归因到具体失败。
  */
-import { attemptsPath, recordAttempt } from './src/attempt-log.js'
+import { ATTEMPT_FILE_SEGMENTS, attemptsPath, recordAttempt } from './src/attempt-log.js'
 import {
   buildTitle,
   isEligibleSession,
@@ -61,6 +61,9 @@ const MAX_ATTEMPTS = 2
 
 /** 剩余时间不足这么多就放弃重试，避免标题拖出 `TIMEOUT_MS` 之外。 */
 const MIN_RETRY_BUDGET_MS = 5_000
+
+/** 错误文本落盘前的截断长度：够归因，又不把模型输出整段抄进日志。 */
+const MAX_ERROR_CHARS = 200
 
 /**
  * 注册唯一标题 provider，并给进程里已有的会话补跑一次。
@@ -137,7 +140,7 @@ async function generateAndRecord(ctx, request) {
     writeAttempt(ctx, request, {
       outcome: error?.titleCode ?? 'error',
       elapsedMs: Date.now() - startedAt,
-      error: String(error?.message ?? error),
+      error: String(error?.message ?? error).slice(0, MAX_ERROR_CHARS),
       ...error?.finishKind === undefined ? {} : { finishKind: error.finishKind },
     })
     throw error
@@ -151,17 +154,23 @@ async function generateAndRecord(ctx, request) {
  * @param fields - outcome / elapsedMs / error / finishKind。
  */
 function writeAttempt(ctx, request, fields) {
-  const failure = recordAttempt({
-    ts: new Date().toISOString(),
-    sessionId: request.session.id,
-    ...request.route === undefined ? {} : {
-      provider: request.route.provider,
-      model: request.route.model,
-    },
-    ...fields,
-  }, attemptsFile(ctx))
-  if (failure !== undefined) {
-    ctx.logger.warn(`session-title-rule: 尝试记录写入失败：${String(failure)}`)
+  // 记录链路本身也包在 try 里：成功后写盘失败不得把已经生成的标题变成 fallback，
+  // 失败后写盘失败也不得覆盖原始错误（那正是最需要归因的边界）。
+  try {
+    const failure = recordAttempt({
+      ts: new Date().toISOString(),
+      sessionId: request.session?.id,
+      ...request.route === undefined ? {} : {
+        provider: request.route.provider,
+        model: request.route.model,
+      },
+      ...fields,
+    }, attemptsFile(ctx))
+    if (failure !== undefined) {
+      ctx.logger.warn(`session-title-rule: 尝试记录写入失败：${String(failure)}`)
+    }
+  } catch {
+    // 记录是尽力而为的旁路，任何异常都不改变标题生成的结果。
   }
 }
 
@@ -174,7 +183,7 @@ function writeAttempt(ctx, request, fields) {
  */
 function attemptsFile(ctx) {
   const home = ctx.get('dshHomePath')
-  return typeof home === 'function' ? home('session-title-rule', 'attempts.jsonl') : attemptsPath()
+  return typeof home === 'function' ? home(...ATTEMPT_FILE_SEGMENTS) : attemptsPath()
 }
 
 /**
@@ -270,12 +279,27 @@ async function streamTitle(prepared, request, prompts, signal) {
   if (finish.kind !== 'stop') {
     const detail = finish.kind === 'error' || finish.kind === 'aborted' ? `：${finish.failure.message}` : ''
     throw titleFailure(
-      finish.kind === 'max-tokens' ? 'max-tokens' : 'stream-error',
+      finishCodeOf(finish.kind),
       `模型未正常结束（${finish.kind}）${detail}`,
       { finishKind: finish.kind },
     )
   }
   return text
+}
+
+/**
+ * 终止帧到失败类别的映射。
+ *
+ * 只有异常从流里抛出来才算传输失败（可重试）；终止帧是模型/提供方的答复：
+ * `aborted` 是取消，`error` 是永久错误（如额度不足），`max-tokens` 是输出被截断，
+ * 三种都不该重试。
+ * @param kind - `finish.reason.kind`。
+ * @returns 写进 attempts.jsonl 的 titleCode。
+ */
+function finishCodeOf(kind) {
+  if (kind === 'max-tokens') return 'max-tokens'
+  if (kind === 'aborted') return 'aborted'
+  return 'provider-error'
 }
 
 /**

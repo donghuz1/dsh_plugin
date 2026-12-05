@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { apply } from '../index.js'
-import { attemptsPath } from '../src/attempt-log.js'
+import { ATTEMPT_FILE_SEGMENTS, attemptsPath } from '../src/attempt-log.js'
 import { MAX_INPUT_BYTES, userPrompt } from '../src/prompt.js'
 
 /** 每个用例一个临时 home，尝试记录不落到真实的 ~/.dsh。 */
@@ -26,9 +26,10 @@ async function* streamOf(chunks) {
   for (const chunk of chunks) yield chunk
 }
 
-/** 读临时 home 里 attempts.jsonl 的每一行。 */
+/** 读本次用例的 attempts.jsonl；路径跟着假 ctx 的 dshHomePath 走。 */
 function attempts(state) {
-  const file = join(state.logRoot, 'session-title-rule', 'attempts.jsonl')
+  if (state.dshHomePath === undefined) return []
+  const file = state.dshHomePath(...ATTEMPT_FILE_SEGMENTS)
   if (!existsSync(file)) return []
   return readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
 }
@@ -49,6 +50,10 @@ function makeCtx(options = {}) {
     warnings: [],
     logRoot: mkdtempSync(join(TMP_ROOT, 'case-')),
   }
+  // null 表示宿主根本没有这个服务，用来覆盖退回 $DSH_HOME 的分支。
+  state.dshHomePath = options.dshHomePath === null
+    ? undefined
+    : options.dshHomePath ?? ((...segments) => join(state.logRoot, ...segments))
   const conversations = options.sessions ?? []
 
   const ctx = {
@@ -99,9 +104,7 @@ function makeCtx(options = {}) {
     sessions: { list: () => conversations },
     logger: { warn: message => state.warnings.push(message) },
     get(name) {
-      if (name === 'dshHomePath') {
-        return options.dshHomePath ?? ((...segments) => join(state.logRoot, ...segments))
-      }
+      if (name === 'dshHomePath') return state.dshHomePath
       if (name !== 'workspaceRegistry') return undefined
       return options.workspaceRegistry ?? { archivedSessionIds: options.archived ?? [] }
     },
@@ -299,12 +302,14 @@ test('模型类型不合规时抛错，不猜测，也不重试', async () => {
   assert.equal(state.streamOptions.length, 1, '语义失败是模型对输入的判断，重试只会再烧一次 token')
 })
 
-test('模型流出现 error 终止帧时抛错', async () => {
+test('模型流出现 error 终止帧时抛错，且不当作传输失败重试', async () => {
   const { ctx, state } = makeCtx({
     chunks: [{ type: 'finish', reason: { kind: 'error', failure: { message: '额度不足', code: 'quota' } } }],
   })
   apply(ctx)
   await assert.rejects(() => state.provider.generate(request()), /额度不足/)
+  assert.equal(state.streamOptions.length, 1, '终止帧是提供方的答复，重试只会原样再失败一次')
+  assert.equal(attempts(state)[0].outcome, 'provider-error')
 })
 
 test('子会话直接跳过，且不发起模型调用', async () => {
@@ -403,6 +408,7 @@ test('每次命名尝试都留一行记录：成功记 ok，失败记原因', as
   assert.equal(failedLines[0].outcome, 'max-tokens')
   assert.equal(failedLines[0].finishKind, 'max-tokens')
   assert.match(failedLines[0].error, /模型未正常结束/)
+  assert.equal(failed.state.streamOptions.length, 1, 'max-tokens 不是传输失败，不重试')
 })
 
 test('KEEP 与类型不合规也留下可解释的记录', async () => {
@@ -411,14 +417,20 @@ test('KEEP 与类型不合规也留下可解释的记录', async () => {
   })
   apply(keep.ctx)
   await assert.rejects(() => keep.state.provider.generate(request()), /保留原名/)
-  assert.equal(attempts(keep.state)[0].outcome, 'keep')
+  const keepLines = attempts(keep.state)
+  assert.equal(keepLines.length, 1)
+  assert.equal(keepLines[0].outcome, 'keep')
+  assert.match(keepLines[0].error, /KEEP/)
 
   const invalid = makeCtx({
     chunks: [{ type: 'text-delta', text: '开发｜随便写点什么' }, { type: 'finish', reason: { kind: 'stop' } }],
   })
   apply(invalid.ctx)
   await assert.rejects(() => invalid.state.provider.generate(request()), /输出不合规/)
-  assert.equal(attempts(invalid.state)[0].outcome, 'invalid')
+  const invalidLines = attempts(invalid.state)
+  assert.equal(invalidLines.length, 1)
+  assert.equal(invalidLines[0].outcome, 'invalid')
+  assert.match(invalidLines[0].error, /输出不合规/)
 })
 
 test('传输类失败重试一次，第二次成功不记为失败', async () => {
@@ -437,6 +449,20 @@ test('传输类失败重试一次，第二次成功不记为失败', async () =>
   assert.deepEqual(attempts(state).map(line => line.outcome), ['ok'])
 })
 
+test('传输类失败重试一次后仍失败，留下可归因的记录', async () => {
+  const { ctx, state } = makeCtx({
+    streamErrors: [new Error('socket hang up'), new Error('connection reset')],
+  })
+  apply(ctx)
+  await assert.rejects(() => state.provider.generate(request()), /connection reset/)
+  assert.equal(state.streamOptions.length, 2)
+
+  const lines = attempts(state)
+  assert.equal(lines.length, 1)
+  assert.equal(lines[0].outcome, 'stream-error')
+  assert.match(lines[0].error, /connection reset/)
+})
+
 test('记录写盘失败只降级为 warn，不影响标题生成', async () => {
   const blocker = join(TMP_ROOT, `blocker-${Date.now()}`)
   writeFileSync(blocker, '')
@@ -448,11 +474,31 @@ test('记录写盘失败只降级为 warn，不影响标题生成', async () => 
   const result = await state.provider.generate(request())
 
   assert.equal(result.title, '0928｜功能｜写盘失败')
-  assert.equal(state.warnings.length, 1)
-  assert.match(state.warnings[0], /尝试记录写入失败/)
+  assert.ok(state.warnings.some(warning => /尝试记录写入失败/.test(warning)), '写盘失败应降级为 warn')
 })
 
-test('拿不到 dshHomePath 时退回 DSH_HOME 与 ~/.dsh', () => {
+test('attemptsPath 的兜底优先级：DSH_HOME 优先于 ~/.dsh', () => {
   assert.equal(attemptsPath({ DSH_HOME: '/tmp/x' }, '/home/u'), '/tmp/x/session-title-rule/attempts.jsonl')
   assert.equal(attemptsPath({}, '/home/u'), '/home/u/.dsh/session-title-rule/attempts.jsonl')
+})
+
+test('宿主没有 dshHomePath 时记录落到 $DSH_HOME', async () => {
+  const home = mkdtempSync(join(TMP_ROOT, 'env-home-'))
+  const original = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const { ctx, state } = makeCtx({
+      dshHomePath: null,
+      chunks: [{ type: 'text-delta', text: '功能｜退回环境变量' }, { type: 'finish', reason: { kind: 'stop' } }],
+    })
+    apply(ctx)
+    await state.provider.generate(request())
+
+    const file = join(home, ...ATTEMPT_FILE_SEGMENTS)
+    assert.ok(existsSync(file), '没有 dshHomePath 时应退回 $DSH_HOME')
+    assert.equal(JSON.parse(readFileSync(file, 'utf8').trim()).outcome, 'ok')
+  } finally {
+    if (original === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = original
+  }
 })

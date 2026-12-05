@@ -105,8 +105,18 @@ const PARENTHETICAL_SUFFIX = /[（(][^）)]*[）)]?\s*$/u
 /** 行首的列表标记：`- `、`* `、`1. `、`1、`、`1) `。 */
 const LIST_MARKER = /^(?:[-*•]\s+|\d+[.、)]\s*)/u
 
-/** 包裹整行的强调与引号：Markdown 的 `**`、`__`、反引号、中英文引号。 */
-const WRAPPING = /^[*_`"'“”‘’]+|[*_`"'“”‘’]+$/gu
+/** 成对的包裹符号；只剥首尾同款的一对，避免吃掉主题里的单个引号。 */
+const WRAPPING_PAIRS = [
+  ['**', '**'],
+  ['__', '__'],
+  ['`', '`'],
+  ['“', '”'],
+  ['‘', '’'],
+  ['"', '"'],
+  ["'", "'"],
+  ['*', '*'],
+  ['_', '_'],
+]
 
 /** 主题前的标签（模型偶尔写成「主题：xxx」）。 */
 const TOPIC_LABEL = /^主题[：:]\s*/u
@@ -147,11 +157,21 @@ export function parseModelOutput(raw) {
  * @returns 归一后的行。
  */
 function normalizeLine(line) {
-  return line
-    .trim()
-    .replace(LIST_MARKER, '')
-    .replace(WRAPPING, '')
-    .trim()
+  return stripWrapping(line.trim().replace(LIST_MARKER, '').trim())
+}
+
+/**
+ * 剥掉首尾同款的包裹符号。
+ * @param text - 已去掉行首列表标记的行。
+ * @returns 归一后的行；`功能｜新增 "复制链接"` 不算包裹，保持原样。
+ */
+function stripWrapping(text) {
+  for (const [open, close] of WRAPPING_PAIRS) {
+    if (text.length > open.length + close.length && text.startsWith(open) && text.endsWith(close)) {
+      return text.slice(open.length, text.length - close.length).trim()
+    }
+  }
+  return text
 }
 
 /**
@@ -181,15 +201,16 @@ function parseLine(line) {
 /**
  * 从第一个字段里取类型。
  *
- * 先精确匹配；再容忍模型加的前缀（如「结论：探索」），只在字段**以**某个
- * 类型结尾时采信，仍然只认八类之一。
+ * 先精确匹配；再容忍「标签 + 冒号」这种明确前缀（如「结论：探索」）。不按结尾
+ * 猜类型：那会把「不是修复」「非探索」也判成合法类型。
  * @param field - 分隔符前的第一段。
  * @returns 类型；不命中时返回 undefined。
  */
 function titleTypeOf(field) {
   const text = field.replace(PARENTHETICAL_SUFFIX, '').trim()
   if (TITLE_TYPES.includes(text)) return text
-  return TITLE_TYPES.find(type => text.endsWith(type))
+  const labelled = text.replace(/^[^：:]{1,4}[：:]\s*/u, '').trim()
+  return TITLE_TYPES.includes(labelled) ? labelled : undefined
 }
 
 /**

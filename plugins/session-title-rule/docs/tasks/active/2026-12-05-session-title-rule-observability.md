@@ -36,9 +36,10 @@
 
 ## 验证
 
-- 插件门禁：`build.mjs` + `node --check client.js` + `node --test 'test/*.test.mjs'` → 72 用例全过（改前 60，新增 12 条：尝试记录 3 条、解析容忍 5 条、契约 1 条、`attemptsPath` 1 条、重试策略 2 条）。
-- 全仓门禁：4 个插件的 build + check + test 全过（7 / 58 / 31 / 72 用例）。
-- `project-self-check --full`：PASS，但 `compile` 报「无法识别项目类型」（本仓库的门禁是各插件的 node --test 循环，脚本不认识）；证据 `tmp/26-12-05/self-check/feature-session-title-rule-observability-1ce31b5-dirty.md`。
+- 插件门禁：`build.mjs` + `node --check client.js` + `node --test 'test/*.test.mjs'` → 76 用例全过（改前 60，新增 16 条：尝试记录 6 条、解析容忍 7 条、契约 1 条、重试策略 2 条）。
+- 全仓门禁：4 个插件的 build + check + test 全过（7 / 58 / 31 / 76 用例）。
+- `project-self-check --full`：PASS，但 `compile` 报「无法识别项目类型」（本仓库的门禁是各插件的 node --test 循环，脚本不认识）；证据 `tmp/26-12-05/self-check/feature-session-title-rule-observability-667a7ee-dirty.md`。
+- 审阅：13 条评论（1.33M token / 3m34s），12 条采纳，1 条不采纳——「`max-tokens` 时用已累积文本兜底」会在截断主题与 fallback 之间引入新的取舍，判定完整行还要再加一层换行约束，收益不抵复杂度；证据 `tmp/26-12-05/review/feature-session-title-rule-observability-667a7ee-dirty.md`。
 - 未做：装进运行中的 Desktop 后连续 30 个新会话的端到端统计——需要重启应用并真实使用，留作发布后的验收观察。
 
 ## 遗留

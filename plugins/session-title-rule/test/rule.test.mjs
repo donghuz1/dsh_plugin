@@ -123,6 +123,18 @@ test('类型不在八类之内即判定失败，不猜测', () => {
   }
 })
 
+test('否定式与示例式前缀不被当成类型', () => {
+  for (const raw of ['不是修复｜登录接口 500', '非探索｜了解 CLI']) {
+    assert.equal(parseModelOutput(raw).kind, 'invalid', `不该接受：${raw}`)
+  }
+})
+
+test('主题里的单个引号不被当成包裹符号剥掉', () => {
+  assert.deepEqual(parseModelOutput('功能｜新增 "复制链接"'), {
+    kind: 'title', type: '功能', topic: '新增 "复制链接"',
+  })
+})
+
 test('多行输出取第一条可解析的行', () => {
   assert.deepEqual(parseModelOutput('\n  功能｜新增插件\n\n说明：这是解释'), {
     kind: 'title', type: '功能', topic: '新增插件',

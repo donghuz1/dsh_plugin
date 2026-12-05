@@ -5,11 +5,14 @@
  * stdout/stderr 是 `/dev/null`，`ctx.logger.warn` 不落盘——失败只能表现为
  * fallback 标题，原因彻底丢失。这份记录是 fallback 归因的唯一证据。
  *
- * 只写结构化元数据，不写 prompt、不写模型输出原文。
+ * 只写结构化元数据与截断后的错误文本，不写 prompt。
  */
 import { appendFileSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+
+/** 记录文件在 DSH home 下的位置；路径的唯一来源，index.js 也复用。 */
+export const ATTEMPT_FILE_SEGMENTS = Object.freeze(['session-title-rule', 'attempts.jsonl'])
 
 /** 单文件上限；超过后轮转为 `.1`，只保留一代。 */
 export const MAX_ATTEMPT_FILE_BYTES = 1_000_000
@@ -26,7 +29,7 @@ export const MAX_ATTEMPT_FILE_BYTES = 1_000_000
 export function attemptsPath(env = process.env, home = homedir()) {
   const configured = (env.DSH_HOME ?? '').trim()
   const root = configured.length > 0 ? configured : join(home, '.dsh')
-  return join(root, 'session-title-rule', 'attempts.jsonl')
+  return join(root, ...ATTEMPT_FILE_SEGMENTS)
 }
 
 /**

@@ -102,7 +102,7 @@ $NODE --test 'test/*.test.mjs'  # 纯单元 + 契约
 | 注册进去了吗 | `cordis_inspect_query` platform=host provider=Service method=listService → `sessionTitle` | 服务在但 provider 没生效 |
 | 行为对吗 | 首条消息后的左侧栏标题 | `tail -n 5 <DSH home>/session-title-rule/attempts.jsonl`，看该会话最后一条记录的 `outcome` 与 `error` |
 
-`outcome` 常见取值：`ok`（已命名）、`keep`（判断不出主题）、`invalid`（类型不在八类内）、`max-tokens`（输出被预算截断）、`timeout`（30s 内没完成）、`stream-error`（传输失败，已自动重试一次）、`no-route`（会话尚无模型路由）。fallback 会话在记录里一行都没有，说明 provider 根本没被调度（服务侧问题），而不是模型失败。
+`outcome` 常见取值：`ok`（已命名）、`keep`（判断不出主题）、`invalid`（类型不在八类内）、`max-tokens`（输出被预算截断）、`timeout`（30s 内没完成）、`stream-error`（传输失败，已自动重试一次）、`provider-error`（提供方明确报错，如额度不足，不重试）、`no-route`（会话尚无模型路由）。fallback 会话在记录里一行都没有，说明 provider 根本没被调度（服务侧问题），而不是模型失败。
 
 ## 已知局限
 
