@@ -123,10 +123,44 @@ test('类型不在八类之内即判定失败，不猜测', () => {
   }
 })
 
-test('多行输出只取第一行非空文本', () => {
+test('多行输出取第一条可解析的行', () => {
   assert.deepEqual(parseModelOutput('\n  功能｜新增插件\n\n说明：这是解释'), {
     kind: 'title', type: '功能', topic: '新增插件',
   })
+})
+
+test('模型先写一句解释、再给标题时仍能解析', () => {
+  assert.deepEqual(parseModelOutput('这条消息是在调研一个 CLI 的用途。\n探索｜了解 douyin-open-cli 用途'), {
+    kind: 'title', type: '探索', topic: '了解 douyin-open-cli 用途',
+  })
+})
+
+test('包裹符号与列表前缀被剥掉', () => {
+  for (const raw of [
+    '**探索｜了解 CLI 用途**',
+    '`探索｜了解 CLI 用途`',
+    '“探索｜了解 CLI 用途”',
+    '- 探索｜了解 CLI 用途',
+    '1. 探索｜了解 CLI 用途',
+  ]) {
+    assert.deepEqual(parseModelOutput(raw), { kind: 'title', type: '探索', topic: '了解 CLI 用途' }, `未识别：${raw}`)
+  }
+})
+
+test('类型前的中文前缀与主题标签被容忍', () => {
+  assert.deepEqual(parseModelOutput('结论：探索｜主题：了解 CLI 用途'), {
+    kind: 'title', type: '探索', topic: '了解 CLI 用途',
+  })
+})
+
+test('主题末尾的句读被去掉', () => {
+  assert.deepEqual(parseModelOutput('探索｜了解 CLI 用途。'), { kind: 'title', type: '探索', topic: '了解 CLI 用途' })
+})
+
+test('整段都无法解析时判定失败，并带上最后一行的原因', () => {
+  const parsed = parseModelOutput('先说两句\n开发｜新增页面')
+  assert.equal(parsed.kind, 'invalid')
+  assert.match(parsed.reason, /类型不在八类之内/)
 })
 
 test('空输出与非法输入判定失败', () => {

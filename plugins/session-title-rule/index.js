@@ -1,16 +1,20 @@
 /**
  * Host 半区：接管 DSH 会话标题生成，输出 `MMDD｜类型｜主题`。
  *
- * 与 DSH 的接触面只有四个服务：`sessionTitle`（注册 provider）、`llm`（辅助
+ * 与 DSH 的接触面只有五个服务：`sessionTitle`（注册 provider）、`llm`（辅助
  * 模型调用）、`sessions`（补跑已有会话）、`workspaceRegistry`（可选，读归档
- * 集合）。不 import 任何 `@deepseek-ai/*`：从插件目录解析它们会 MODULE_NOT_FOUND，
- * 而服务调用不需要那些类型。所有形状假设由 test/contract.test.mjs 对照 DSH
- * 源码校验。
+ * 集合）、`dshHomePath`（可选，定位尝试记录）。不 import 任何 `@deepseek-ai/*`：
+ * 从插件目录解析它们会 MODULE_NOT_FOUND，而服务调用不需要那些类型。所有形状
+ * 假设由 test/contract.test.mjs 对照 DSH 源码校验。
  *
  * 失败即保留原名：provider 抛错会被 sessionTitle 服务吞掉并保留它自己落的
  * fallback 标题（首条消息截断），这正是规则书里「无法判断主题时保留原名」的
  * 落地点——DSH 的 provider 契约要求返回非空标题，没有第二种表达方式。
+ *
+ * 每次尝试的结局另写进 `<dsh home>/session-title-rule/attempts.jsonl`：服务只
+ * 写一条不落盘的 warn，没有这份记录就无法把 fallback 归因到具体失败。
  */
+import { attemptsPath, recordAttempt } from './src/attempt-log.js'
 import {
   buildTitle,
   isEligibleSession,
@@ -40,11 +44,23 @@ const AUTOMATIC = 'first-prompt'
 /** 主题汉字上限；配合 rule.js 的字节预算，保证整条标题不被服务静默截断。 */
 const MAX_TOPIC_CHARS = 20
 
-/** 一行标题的输出上限。 */
-const MAX_OUTPUT_TOKENS = 64
+/**
+ * 输出预算。
+ *
+ * 64 只够直接吐一行「类型｜主题」；模型先写一句解释时，64 会在解释中途以
+ * `max-tokens` 结束，没有任何可解析文本，标题静默退回 fallback。256 给这类
+ * 输出留出余量，成本相对标题调用可忽略。
+ */
+const MAX_OUTPUT_TOKENS = 256
 
 /** 端到端超时，避免辅助调用拖住标题。 */
 const TIMEOUT_MS = 30_000
+
+/** 传输类失败的最大尝试次数（含首次）。语义失败不重试。 */
+const MAX_ATTEMPTS = 2
+
+/** 剩余时间不足这么多就放弃重试，避免标题拖出 `TIMEOUT_MS` 之外。 */
+const MIN_RETRY_BUDGET_MS = 5_000
 
 /**
  * 注册唯一标题 provider，并给进程里已有的会话补跑一次。
@@ -57,7 +73,7 @@ export function apply(ctx) {
     () => ctx.sessionTitle.register({
       id: PROVIDER_ID,
       automatic: AUTOMATIC,
-      generate: request => generateTitle(ctx, request),
+      generate: request => generateAndRecord(ctx, request),
     }),
     'session-title-rule: register provider',
   )
@@ -73,16 +89,16 @@ export function apply(ctx) {
 async function generateTitle(ctx, request) {
   const { session, messages, route } = request
   const header = session.header
-  if (!isEligibleSession(header)) throw new Error('非主对话，保留原名')
-  if (route === undefined) throw new Error('会话还没有模型路由，保留原名')
-  if (messages.length === 0) throw new Error('没有可提炼的用户消息，保留原名')
+  if (!isEligibleSession(header)) throw titleFailure('ineligible', '非主对话，保留原名')
+  if (route === undefined) throw titleFailure('no-route', '会话还没有模型路由，保留原名')
+  if (messages.length === 0) throw titleFailure('no-messages', '没有可提炼的用户消息，保留原名')
 
   const mmdd = shanghaiMMDD(header.createdAt)
-  if (mmdd === undefined) throw new Error('会话创建时间不可用，保留原名')
+  if (mmdd === undefined) throw titleFailure('no-created-at', '会话创建时间不可用，保留原名')
 
   // 输入有 4096 字节预算；messageSeqs 只报实际进入 prompt 的消息。
   const selected = selectMessages(messages)
-  if (selected.length === 0) throw new Error('消息超出输入预算且无法裁出可用前缀，保留原名')
+  if (selected.length === 0) throw titleFailure('empty-input', '消息超出输入预算且无法裁出可用前缀，保留原名')
 
   const text = await callModel(ctx, request, {
     system: systemPrompt({
@@ -93,19 +109,92 @@ async function generateTitle(ctx, request) {
   })
 
   const parsed = parseModelOutput(text)
-  if (parsed.kind === 'keep') throw new Error('模型判断不出主题（KEEP），保留原名')
-  if (parsed.kind === 'invalid') throw new Error(`模型输出不合规：${parsed.reason}`)
+  if (parsed.kind === 'keep') throw titleFailure('keep', '模型判断不出主题（KEEP），保留原名')
+  if (parsed.kind === 'invalid') throw titleFailure('invalid', `模型输出不合规：${parsed.reason}`)
 
   const title = buildTitle(mmdd, parsed.type, parsed.topic)
-  if (title === undefined) throw new Error('主题被裁空，保留原名')
+  if (title === undefined) throw titleFailure('empty-topic', '主题被裁空，保留原名')
 
   return { title, messageSeqs: selected.map(message => message.seq), model: route }
 }
 
 /**
+ * 生成标题，并把这次尝试的结局写进 attempts.jsonl。
+ *
+ * 失败照常抛出：fallback 由服务自己落，本插件不接管兜底；记录写盘失败也只
+ * 降级成一条 warn，不让日志故障再制造一次失败。
+ * @param ctx - 插件上下文。
+ * @param request - 服务给出的生成请求。
+ * @returns 生成结果。
+ */
+async function generateAndRecord(ctx, request) {
+  const startedAt = Date.now()
+  try {
+    const result = await generateTitle(ctx, request)
+    writeAttempt(ctx, request, { outcome: 'ok', elapsedMs: Date.now() - startedAt })
+    return result
+  } catch (error) {
+    writeAttempt(ctx, request, {
+      outcome: error?.titleCode ?? 'error',
+      elapsedMs: Date.now() - startedAt,
+      error: String(error?.message ?? error),
+      ...error?.finishKind === undefined ? {} : { finishKind: error.finishKind },
+    })
+    throw error
+  }
+}
+
+/**
+ * 追加一条尝试记录，附带会话与路由；写盘失败只告警。
+ * @param ctx - 提供 logger 与可选 dshHomePath 的上下文。
+ * @param request - 生成请求。
+ * @param fields - outcome / elapsedMs / error / finishKind。
+ */
+function writeAttempt(ctx, request, fields) {
+  const failure = recordAttempt({
+    ts: new Date().toISOString(),
+    sessionId: request.session.id,
+    ...request.route === undefined ? {} : {
+      provider: request.route.provider,
+      model: request.route.model,
+    },
+    ...fields,
+  }, attemptsFile(ctx))
+  if (failure !== undefined) {
+    ctx.logger.warn(`session-title-rule: 尝试记录写入失败：${String(failure)}`)
+  }
+}
+
+/**
+ * 尝试记录的落盘路径。
+ *
+ * 优先走 app-boot 提供的 `dshHomePath` 服务，取不到时退回 `$DSH_HOME` / `~/.dsh`。
+ * @param ctx - 插件上下文。
+ * @returns 记录文件的绝对路径。
+ */
+function attemptsFile(ctx) {
+  const home = ctx.get('dshHomePath')
+  return typeof home === 'function' ? home('session-title-rule', 'attempts.jsonl') : attemptsPath()
+}
+
+/**
+ * 带机器可判定分类的失败。`titleCode` 决定 attempts.jsonl 里的 outcome 与是否重试。
+ * @param titleCode - 失败类别。
+ * @param message - 给人看的原因。
+ * @param options - 可选的 `finishKind` 与原始 `cause`。
+ * @returns 抛给 sessionTitle 服务的错误。
+ */
+function titleFailure(titleCode, message, options = {}) {
+  const error = new Error(message, options.cause === undefined ? undefined : { cause: options.cause })
+  error.titleCode = titleCode
+  if (options.finishKind !== undefined) error.finishKind = options.finishKind
+  return error
+}
+
+/**
  * 发起一次辅助模型调用并拼回文本。
  *
- * 两处关键点：
+ * 三处关键点：
  * - **显式选最低 reasoning 档**。省略 `reasoningEffort` 时适配器会落到连接
  *   默认值（可能是 high/max），推理 token 先吃光几十 token 的输出预算，流会以
  *   `finish: max-tokens` 结束而没有任何文本。内置标题 provider 同样取
@@ -113,6 +202,8 @@ async function generateTitle(ctx, request) {
  * - **用 `prepareCall` 而不是 `stream`**。它把能力解析与派发绑定到同一次适配器
  *   注册上；`prepared.config` 是补齐默认值后的最终配置，`prepared.stream`
  *   要求调用方传入的 call-config 字段与它逐字段一致。
+ * - **传输类失败重试一次**：只有 `stream-error` / `timeout` 重试，总时限仍是
+ *   `TIMEOUT_MS`，剩余预算不足 `MIN_RETRY_BUDGET_MS` 时放弃。
  * 消息用无身份的 `RequestUserInput`（`{ role, content }`）：辅助调用不落会话
  * 日志，不需要伪造 Message id 与 source kind。
  * @param ctx - 暴露 llm 的上下文。
@@ -121,7 +212,9 @@ async function generateTitle(ctx, request) {
  * @returns 模型输出的原始文本。
  */
 async function callModel(ctx, request, prompts) {
-  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(TIMEOUT_MS)])
+  const startedAt = Date.now()
+  const deadline = AbortSignal.timeout(TIMEOUT_MS)
+  const signal = AbortSignal.any([request.signal, deadline])
   const route = { provider: request.route.provider, model: request.route.model }
   const reasoningEffort = await leastReasoningEffort(ctx, route, signal)
   const prepared = await ctx.llm.prepareCall({
@@ -130,28 +223,89 @@ async function callModel(ctx, request, prompts) {
     ...reasoningEffort === undefined ? {} : { reasoningEffort },
   }, signal)
 
+  let last
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    try {
+      return await streamTitle(prepared, request, prompts, signal)
+    } catch (error) {
+      last = error
+      if (!retryable(error) || attempt === MAX_ATTEMPTS) break
+      if (deadline.aborted || request.signal.aborted) break
+      if (Date.now() - startedAt > TIMEOUT_MS - MIN_RETRY_BUDGET_MS) break
+    }
+  }
+  throw last
+}
+
+/**
+ * 拉取一次标题流并拼回文本。
+ * @param prepared - `prepareCall` 的结果，含已补齐默认值的 config。
+ * @param request - 提供会话 id 与取消信号。
+ * @param prompts - system 与 user 文本。
+ * @param signal - 本次调用的取消信号（含超时）。
+ * @returns 模型输出的原始文本。
+ */
+async function streamTitle(prepared, request, prompts, signal) {
   let text = ''
   let finish
-  for await (const chunk of prepared.stream({
-    ...prepared.config,
-    messages: [{
-      role: 'user',
-      content: [{ type: 'text', text: prompts.user }],
-    }],
-    system: prompts.system,
-    sessionId: request.session.id,
-    purpose: 'session-title',
-    signal,
-  })) {
-    if (chunk.type === 'text-delta') text += chunk.text
-    else if (chunk.type === 'finish') finish = chunk.reason
+  try {
+    for await (const chunk of prepared.stream({
+      ...prepared.config,
+      messages: [{
+        role: 'user',
+        content: [{ type: 'text', text: prompts.user }],
+      }],
+      system: prompts.system,
+      sessionId: request.session.id,
+      purpose: 'session-title',
+      signal,
+    })) {
+      if (chunk.type === 'text-delta') text += chunk.text
+      else if (chunk.type === 'finish') finish = chunk.reason
+    }
+  } catch (error) {
+    throw streamFailure(error, request, signal)
   }
-  if (finish === undefined) throw new Error('模型流没有终止帧')
+  if (finish === undefined) throw titleFailure('stream-error', '模型流没有终止帧')
   if (finish.kind !== 'stop') {
     const detail = finish.kind === 'error' || finish.kind === 'aborted' ? `：${finish.failure.message}` : ''
-    throw new Error(`模型未正常结束（${finish.kind}）${detail}`)
+    throw titleFailure(
+      finish.kind === 'max-tokens' ? 'max-tokens' : 'stream-error',
+      `模型未正常结束（${finish.kind}）${detail}`,
+      { finishKind: finish.kind },
+    )
   }
   return text
+}
+
+/**
+ * 把流里抛出的错误归一成带 `titleCode` 的失败。
+ *
+ * 先看取消信号：`request.signal` 被取消说明服务已作废这次生成，不是模型的问题，
+ * 归到 `aborted` 且不重试；超时则由本次调用的 deadline 判定。
+ * @param error - 适配器或流抛出的原始错误。
+ * @param request - 生成请求。
+ * @param signal - 本次调用的取消信号（含超时）。
+ * @returns 归一后的失败。
+ */
+function streamFailure(error, request, signal) {
+  if (request.signal.aborted) return titleFailure('aborted', '标题生成被服务取消', { cause: error })
+  if (signal.aborted) return titleFailure('timeout', `模型调用超时（${TIMEOUT_MS}ms）`, { cause: error })
+  const code = typeof error?.code === 'string' ? error.code : undefined
+  if (code === 'TIMEOUT') return titleFailure('timeout', `模型流空闲超时：${String(error.message)}`, { cause: error })
+  return titleFailure('stream-error', `模型调用失败：${String(error?.message ?? error)}`, { cause: error })
+}
+
+/**
+ * 是否值得重试。
+ *
+ * 只有传输类失败重试；`keep` / `invalid` 是模型对同一输入的判断，重试只会
+ * 再烧一次同样的 token。
+ * @param error - 归一后的失败。
+ * @returns 是否重试。
+ */
+function retryable(error) {
+  return error?.titleCode === 'stream-error' || error?.titleCode === 'timeout'
 }
 
 /**

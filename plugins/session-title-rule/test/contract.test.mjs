@@ -71,6 +71,15 @@ const SOURCES = {
     tree: 'packages/workspace/workspace/src/index.ts',
     asar: 'dsh-workspace/src/index.ts',
   },
+  // 根上下文提供的 DSH home 路径服务：尝试记录靠它定位，不自己猜目录。
+  appBoot: {
+    tree: 'packages/boot/app-boot/src/index.ts',
+    asar: 'dsh-app-boot/src/index.ts',
+  },
+  homePaths: {
+    tree: 'packages/util/home-paths/src/index.ts',
+    asar: 'dsh-home-paths/src/index.ts',
+  },
 }
 
 const cache = new Map()
@@ -334,6 +343,18 @@ test('SessionHeader 的字段名：createdAt / cwd / parentSession / origin', as
   assert.ok(header[1].includes('readonly cwd?: string'), 'cwd 用于取项目名')
   assert.ok(header[1].includes('readonly parentSession?: SessionId'), 'parentSession 用于判定非主对话')
   assert.ok(header[1].includes("readonly origin?: 'subagent'"), 'origin 用于判定 subagent 会话')
+})
+
+test('app-boot 提供 dshHomePath，用于定位尝试记录', async (t) => {
+  const boot = await source(t, 'appBoot')
+  if (boot === undefined) return
+  assert.ok(boot.includes("ctx.provide('dshHomePath', dshHomePath)"),
+    'dshHomePath 不再由 app-boot 提供；尝试记录会退回 $DSH_HOME 猜测路径')
+
+  const home = await source(t, 'homePaths')
+  if (home === undefined) return
+  assert.ok(/export function dshHomePath\(\s*\.\.\.segments: string\[\]\s*\)/.test(home),
+    'dshHomePath(...segments) 的签名变了；本插件按「目录 + 文件名」传参')
 })
 
 test('workspaceRegistry 暴露 archivedSessionIds 用于跳过归档会话', async (t) => {

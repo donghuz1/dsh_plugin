@@ -31,7 +31,7 @@
 
 | 情形 | 行为 |
 | --- | --- |
-| 判断不出主题 | 模型输出 `KEEP` → 本次命名作废，**保留原名**（DSH 的 fallback 标题，即首条消息截断），并写一条 warn 日志 |
+| 判断不出主题 | 模型输出 `KEEP` → 本次命名作废，**保留原名**（DSH 的 fallback 标题，即首条消息截断），并在尝试记录里留一条 `outcome: keep` |
 | 用户手动改过名 | 不改。DSH 的显式改名会 pin 住标题，自动生成不再调度 |
 | 子会话 / subagent | 不改（`header.parentSession` 或 `origin === 'subagent'`） |
 | 已归档会话 | 不改（补跑时跳过 `workspaceRegistry.archivedSessionIds` 里的 id） |
@@ -49,7 +49,9 @@
 - 插件是**纯 Host 半区**；`client.js` 是一个空壳，只为与仓库「每个插件都有 client.js」的门禁一致，不注册任何 UI 行为。
 - 接管标题的唯一途径是 `ctx.sessionTitle.register(provider)`，而该服务**全局只接受一个 provider**。因此 patch 层必须先禁用内置的 `session-title-llm`，否则本插件的 `register()` 会抛错、整个 fiber 失败。
 - 插件**不 import 任何 `@deepseek-ai/*`**：从插件目录解析它们会 `MODULE_NOT_FOUND`。与 DSH 的全部接触面是四个服务调用（`sessionTitle` / `llm` / `sessions` / `workspaceRegistry`），所有形状假设由 `test/contract.test.mjs` 对照 DSH 源码校验。
-- **辅助调用显式选最低推理档**：`llm.resolveModelInfo()` 取 `reasoning.efforts[0]`，再经 `llm.prepareCall()` 发起请求。省略 `reasoningEffort` 时适配器会落到连接默认值（可能是 high/max），推理 token 会先吃光 64 token 的输出上限，流以 `finish: max-tokens` 结束且没有文本，provider 只能抛错、标题保留 fallback。查询失败或模型不暴露推理能力时不传该字段，交给适配器默认值。
+- **辅助调用显式选最低推理档**：`llm.resolveModelInfo()` 取 `reasoning.efforts[0]`，再经 `llm.prepareCall()` 发起请求。省略 `reasoningEffort` 时适配器会落到连接默认值（可能是 high/max），推理 token 会先吃光输出预算，流以 `finish: max-tokens` 结束且没有文本，provider 只能抛错、标题保留 fallback。查询失败或模型不暴露推理能力时不传该字段，交给适配器默认值。
+- **输出预算 256 token，传输类失败重试一次**：64 token 只够直接吐一行；模型先解释一句时会在解释中途以 `max-tokens` 结束，没有任何可解析文本。只有 `stream-error` 与 `timeout` 重试一次，`KEEP` 与输出不合规不重试，端到端时限仍是 30s。
+- **每次尝试都写进 `<DSH home>/session-title-rule/attempts.jsonl`**：`sessionTitle` 会把 provider 的异常吞成一条 `ctx.logger.warn`，而桌面端宿主的 stdout/stderr 是 `/dev/null`，这条 warn 不落盘；没有这份记录，fallback 就无法归因。记录只含会话 id、路由、结局与错误文本，不含 prompt 与模型输出；超过 1 MB 轮转为 `attempts.jsonl.1`。
 - **辅助消息用无身份的 `RequestUserInput`**（`{ role: 'user', content }`）：该请求不落会话日志，不需要伪造 `Message` id 与 source kind。`prepareCall` 返回的 `prepared.config` 已补齐默认值，`prepared.stream()` 要求传入的 call-config 字段与它逐字段一致。
 - 标题字节上限 80（生效配置里 `session-title` 行的 `maxTitleBytes`，默认值来自 `dsh-base` 的 patch 层，profile 可覆盖），超出会被服务**静默截断**，所以主题先裁到预算内。
 - **输入有 4096 字节预算**，与内置 provider 的 `maxInputBytes` 对齐。全部消息放得下时保持全量输入；首条就超预算时裁成预算内的 UTF-8 前缀；后续消息放不下时停在消息边界。单条首消息实测可达 71KB，现在不会再整条发给标题模型。
@@ -98,9 +100,9 @@ $NODE --test 'test/*.test.mjs'  # 纯单元 + 契约
 | 装上了吗 | `list_plugins` 里有没有本行 | 安装失败或 `dsh.bundle.patch` 路径不对 |
 | 加载了吗 | 该行 `fiberPhase` | `failed` → 多半是内置 provider 没被禁用（重复注册抛错） |
 | 注册进去了吗 | `cordis_inspect_query` platform=host provider=Service method=listService → `sessionTitle` | 服务在但 provider 没生效 |
-| 行为对吗 | 首条消息后的左侧栏标题 | 看会话日志里的 warn：`session-title-rule: 会话 <id> 未命名：<原因>` |
+| 行为对吗 | 首条消息后的左侧栏标题 | `tail -n 5 <DSH home>/session-title-rule/attempts.jsonl`，看该会话最后一条记录的 `outcome` 与 `error` |
 
-常见 warn 原因：模型输出 `KEEP`（判断不出主题）、类型不在八类内、会话尚无模型路由、模型流以 `max-tokens` 结束（说明推理档没选对，检查 `reasoning.efforts` 是否为空）。
+`outcome` 常见取值：`ok`（已命名）、`keep`（判断不出主题）、`invalid`（类型不在八类内）、`max-tokens`（输出被预算截断）、`timeout`（30s 内没完成）、`stream-error`（传输失败，已自动重试一次）、`no-route`（会话尚无模型路由）。fallback 会话在记录里一行都没有，说明 provider 根本没被调度（服务侧问题），而不是模型失败。
 
 ## 已知局限
 

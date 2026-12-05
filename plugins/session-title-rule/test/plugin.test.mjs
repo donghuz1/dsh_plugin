@@ -7,15 +7,30 @@
  *
  * 假 ctx 只实现本插件真正用到的成员；任何多出来的依赖都会在此暴露。
  */
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { apply } from '../index.js'
+import { attemptsPath } from '../src/attempt-log.js'
 import { MAX_INPUT_BYTES, userPrompt } from '../src/prompt.js'
+
+/** 每个用例一个临时 home，尝试记录不落到真实的 ~/.dsh。 */
+const TMP_ROOT = mkdtempSync(join(tmpdir(), 'session-title-rule-test-'))
+after(() => rmSync(TMP_ROOT, { recursive: true, force: true }))
 
 /** 把 chunk 数组包成 llm.stream 需要的异步可迭代对象。 */
 async function* streamOf(chunks) {
   for (const chunk of chunks) yield chunk
+}
+
+/** 读临时 home 里 attempts.jsonl 的每一行。 */
+function attempts(state) {
+  const file = join(state.logRoot, 'session-title-rule', 'attempts.jsonl')
+  if (!existsSync(file)) return []
+  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
 }
 
 /** 默认的模型能力：适配器按偏好顺序给出推理强度，第一档最低。 */
@@ -32,6 +47,7 @@ function makeCtx(options = {}) {
     effects: [],
     refreshed: [],
     warnings: [],
+    logRoot: mkdtempSync(join(TMP_ROOT, 'case-')),
   }
   const conversations = options.sessions ?? []
 
@@ -72,7 +88,10 @@ function makeCtx(options = {}) {
           config,
           stream(callOptions) {
             state.streamOptions.push(callOptions)
-            return streamOf(options.chunks ?? [])
+            const index = state.streamOptions.length - 1
+            const thrown = options.streamErrors?.[index]
+            if (thrown !== undefined) throw thrown
+            return streamOf(options.streams?.[index] ?? options.chunks ?? [])
           },
         }
       },
@@ -80,6 +99,9 @@ function makeCtx(options = {}) {
     sessions: { list: () => conversations },
     logger: { warn: message => state.warnings.push(message) },
     get(name) {
+      if (name === 'dshHomePath') {
+        return options.dshHomePath ?? ((...segments) => join(state.logRoot, ...segments))
+      }
       if (name !== 'workspaceRegistry') return undefined
       return options.workspaceRegistry ?? { archivedSessionIds: options.archived ?? [] }
     },
@@ -268,12 +290,13 @@ test('模型判断不出主题（KEEP）时抛错，交给服务保留原名', a
   await assert.rejects(() => state.provider.generate(request()), /保留原名/)
 })
 
-test('模型类型不合规时抛错，不猜测', async () => {
+test('模型类型不合规时抛错，不猜测，也不重试', async () => {
   const { ctx, state } = makeCtx({
     chunks: [{ type: 'text-delta', text: '开发｜随便写点什么' }, { type: 'finish', reason: { kind: 'stop' } }],
   })
   apply(ctx)
   await assert.rejects(() => state.provider.generate(request()), /输出不合规/)
+  assert.equal(state.streamOptions.length, 1, '语义失败是模型对输入的判断，重试只会再烧一次 token')
 })
 
 test('模型流出现 error 终止帧时抛错', async () => {
@@ -354,4 +377,82 @@ test('补跑失败只记警告，不影响插件本身', async () => {
 
   assert.equal(state.warnings.length, 1)
   assert.match(state.warnings[0], /failing/)
+})
+
+test('每次命名尝试都留一行记录：成功记 ok，失败记原因', async () => {
+  const ok = makeCtx({
+    chunks: [{ type: 'text-delta', text: '功能｜记录尝试' }, { type: 'finish', reason: { kind: 'stop' } }],
+  })
+  apply(ok.ctx)
+  await ok.state.provider.generate(request())
+
+  const okLines = attempts(ok.state)
+  assert.equal(okLines.length, 1)
+  assert.equal(okLines[0].outcome, 'ok')
+  assert.equal(okLines[0].sessionId, 's1')
+  assert.equal(okLines[0].provider, 'deepseek-official')
+  assert.equal(okLines[0].model, 'deepseek-flash')
+  assert.equal(okLines[0].error, undefined)
+
+  const failed = makeCtx({ chunks: [{ type: 'finish', reason: { kind: 'max-tokens' } }] })
+  apply(failed.ctx)
+  await assert.rejects(() => failed.state.provider.generate(request()), /max-tokens/)
+
+  const failedLines = attempts(failed.state)
+  assert.equal(failedLines.length, 1)
+  assert.equal(failedLines[0].outcome, 'max-tokens')
+  assert.equal(failedLines[0].finishKind, 'max-tokens')
+  assert.match(failedLines[0].error, /模型未正常结束/)
+})
+
+test('KEEP 与类型不合规也留下可解释的记录', async () => {
+  const keep = makeCtx({
+    chunks: [{ type: 'text-delta', text: 'KEEP' }, { type: 'finish', reason: { kind: 'stop' } }],
+  })
+  apply(keep.ctx)
+  await assert.rejects(() => keep.state.provider.generate(request()), /保留原名/)
+  assert.equal(attempts(keep.state)[0].outcome, 'keep')
+
+  const invalid = makeCtx({
+    chunks: [{ type: 'text-delta', text: '开发｜随便写点什么' }, { type: 'finish', reason: { kind: 'stop' } }],
+  })
+  apply(invalid.ctx)
+  await assert.rejects(() => invalid.state.provider.generate(request()), /输出不合规/)
+  assert.equal(attempts(invalid.state)[0].outcome, 'invalid')
+})
+
+test('传输类失败重试一次，第二次成功不记为失败', async () => {
+  const { ctx, state } = makeCtx({
+    streamErrors: [new Error('socket hang up')],
+    streams: [
+      [],
+      [{ type: 'text-delta', text: '功能｜重试成功' }, { type: 'finish', reason: { kind: 'stop' } }],
+    ],
+  })
+  apply(ctx)
+  const result = await state.provider.generate(request())
+
+  assert.equal(result.title, '0928｜功能｜重试成功')
+  assert.equal(state.streamOptions.length, 2, '只重试传输类失败一次')
+  assert.deepEqual(attempts(state).map(line => line.outcome), ['ok'])
+})
+
+test('记录写盘失败只降级为 warn，不影响标题生成', async () => {
+  const blocker = join(TMP_ROOT, `blocker-${Date.now()}`)
+  writeFileSync(blocker, '')
+  const { ctx, state } = makeCtx({
+    dshHomePath: (...segments) => join(blocker, ...segments),
+    chunks: [{ type: 'text-delta', text: '功能｜写盘失败' }, { type: 'finish', reason: { kind: 'stop' } }],
+  })
+  apply(ctx)
+  const result = await state.provider.generate(request())
+
+  assert.equal(result.title, '0928｜功能｜写盘失败')
+  assert.equal(state.warnings.length, 1)
+  assert.match(state.warnings[0], /尝试记录写入失败/)
+})
+
+test('拿不到 dshHomePath 时退回 DSH_HOME 与 ~/.dsh', () => {
+  assert.equal(attemptsPath({ DSH_HOME: '/tmp/x' }, '/home/u'), '/tmp/x/session-title-rule/attempts.jsonl')
+  assert.equal(attemptsPath({}, '/home/u'), '/home/u/.dsh/session-title-rule/attempts.jsonl')
 })

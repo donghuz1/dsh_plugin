@@ -102,36 +102,94 @@ const KEEP_SENTINEL = 'KEEP'
 /** 括注后缀（如「功能（新增页面）」）在类型判定前先剥掉。 */
 const PARENTHETICAL_SUFFIX = /[（(][^）)]*[）)]?\s*$/u
 
+/** 行首的列表标记：`- `、`* `、`1. `、`1、`、`1) `。 */
+const LIST_MARKER = /^(?:[-*•]\s+|\d+[.、)]\s*)/u
+
+/** 包裹整行的强调与引号：Markdown 的 `**`、`__`、反引号、中英文引号。 */
+const WRAPPING = /^[*_`"'“”‘’]+|[*_`"'“”‘’]+$/gu
+
+/** 主题前的标签（模型偶尔写成「主题：xxx」）。 */
+const TOPIC_LABEL = /^主题[：:]\s*/u
+
+/** 主题末尾的句读，标题里不需要。 */
+const TOPIC_TAIL = /[。；;]\s*$/u
+
 /**
- * 解析模型返回的一行文本。
+ * 解析模型返回的文本。
  *
- * 宽容之处只有两处，都不引入猜测：剥掉模型可能自带的 `MMDD` 前缀，
- * 以及类型后的括注。除此之外类型必须精确命中八类之一。
+ * 做法是**逐行**找第一条能解析成「类型｜主题」或 `KEEP` 的行：模型先写一句
+ * 解释、再接标题属于常见输出，只看第一行会把这类回答整体判成 invalid。
+ * 宽容之处都不引入猜测——剥行首列表标记与包裹符号、剥类型后的括注、丢掉
+ * 模型自带的 `MMDD`，类型仍必须精确命中八类之一。
  * @param raw - 模型输出的原始文本。
  * @returns `{kind:'title'|'keep'|'invalid'}` 三态判别结果。
  */
 export function parseModelOutput(raw) {
   if (typeof raw !== 'string') return { kind: 'invalid', reason: '模型输出不是文本' }
-  const line = raw
+  const lines = raw
     .split('\n')
-    .map(part => part.trim())
-    .find(part => part.length > 0)
-  if (line === undefined) return { kind: 'invalid', reason: '模型输出为空' }
+    .map(line => normalizeLine(line))
+    .filter(line => line.length > 0)
+  if (lines.length === 0) return { kind: 'invalid', reason: '模型输出为空' }
 
-  const stripped = line.replace(/^["'`]|["'`]$/g, '').trim()
-  if (stripped.toUpperCase() === KEEP_SENTINEL) return { kind: 'keep' }
+  let reason = '缺少类型或主题'
+  for (const line of lines) {
+    const parsed = parseLine(line)
+    if (parsed.kind !== 'invalid') return parsed
+    reason = parsed.reason
+  }
+  return { kind: 'invalid', reason }
+}
 
-  const parts = stripped.split(/[｜|]/u).map(part => part.trim())
+/**
+ * 剥掉行首列表标记与包裹整行的强调/引号。
+ * @param line - 一行原始输出。
+ * @returns 归一后的行。
+ */
+function normalizeLine(line) {
+  return line
+    .trim()
+    .replace(LIST_MARKER, '')
+    .replace(WRAPPING, '')
+    .trim()
+}
+
+/**
+ * 解析一行归一后的输出。
+ * @param line - 非空行。
+ * @returns 三态判别结果。
+ */
+function parseLine(line) {
+  if (line.toUpperCase() === KEEP_SENTINEL) return { kind: 'keep' }
+
+  const parts = line.split(/[｜|]/u).map(part => part.trim())
   // 模型有时会把日期一起输出；日期由插件自己算，这里丢掉它而不是采信。
   if (parts.length >= 3 && /^\d{4}$/u.test(parts[0])) parts.shift()
   if (parts.length < 2) return { kind: 'invalid', reason: '缺少类型或主题' }
 
-  const type = parts[0].replace(PARENTHETICAL_SUFFIX, '').trim()
-  if (!TITLE_TYPES.includes(type)) return { kind: 'invalid', reason: `类型不在八类之内：${parts[0]}` }
+  const type = titleTypeOf(parts[0])
+  if (type === undefined) return { kind: 'invalid', reason: `类型不在八类之内：${parts[0]}` }
 
   const topic = parts.slice(1).join(SEPARATOR).trim()
+    .replace(TOPIC_LABEL, '')
+    .replace(TOPIC_TAIL, '')
+    .trim()
   if (topic.length === 0) return { kind: 'invalid', reason: '主题为空' }
   return { kind: 'title', type, topic }
+}
+
+/**
+ * 从第一个字段里取类型。
+ *
+ * 先精确匹配；再容忍模型加的前缀（如「结论：探索」），只在字段**以**某个
+ * 类型结尾时采信，仍然只认八类之一。
+ * @param field - 分隔符前的第一段。
+ * @returns 类型；不命中时返回 undefined。
+ */
+function titleTypeOf(field) {
+  const text = field.replace(PARENTHETICAL_SUFFIX, '').trim()
+  if (TITLE_TYPES.includes(text)) return text
+  return TITLE_TYPES.find(type => text.endsWith(type))
 }
 
 /**
