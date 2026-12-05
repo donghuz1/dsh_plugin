@@ -110,6 +110,7 @@ window.__ModuleLoader__.load({
       const [bindError, setBindError] = React.useState(null)
       const [bindMessage, setBindMessage] = React.useState(null)
       const [accountError, setAccountError] = React.useState(null)
+      const [addingAccount, setAddingAccount] = React.useState(false)
       const [compose, setCompose] = React.useState({
         files: [],
         images: '',
@@ -302,6 +303,7 @@ window.__ModuleLoader__.load({
           const bound = result.accounts.find(account => account.accountId === result.account.accountId)
           setAccountId(bound?.accountId ?? result.accounts[0]?.accountId ?? '')
           setBindMessage(`已绑定：${result.account.nickname || result.account.shortId || result.account.accountId}`)
+          setAddingAccount(false)
           await load()
         } catch (error) {
           setBindError(error instanceof Error ? error.message : String(error))
@@ -373,6 +375,12 @@ window.__ModuleLoader__.load({
             h('p', { className: 'sw-subtitle' }, `抖音 · 当前账号 ${accountLabel}`),
           ),
           h('div', { className: 'sw-actions' },
+            accounts.length === 0 ? null : h('button', {
+              className: 'sw-button sw-button-ghost',
+              type: 'button',
+              title: '新增抖音账号',
+              onClick: () => { setView('accounts'); setAddingAccount(true) },
+            }, '＋ 新增账号'),
             accounts.length === 0 ? null : h('label', { className: 'sw-account-select' },
               h('span', { className: 'sw-muted' }, '抖音账号'),
               h('select', {
@@ -531,7 +539,14 @@ window.__ModuleLoader__.load({
         ) : null,
 
         h('section', { className: 'sw-card sw-accounts-only' },
-          h('h2', { className: 'sw-section-title' }, '抖音账号'),
+          h('div', { className: 'sw-account-head' },
+            h('h2', { className: 'sw-section-title' }, '抖音账号'),
+            h('button', {
+              className: 'sw-button',
+              type: 'button',
+              onClick: () => setAddingAccount(open => !open),
+            }, addingAccount ? '收起新增' : '＋ 新增账号'),
+          ),
           accounts.length === 0
             ? h('div', { className: 'sw-empty' }, '还没有绑定账号。')
             : h('div', { className: 'sw-account-list' },
@@ -548,9 +563,11 @@ window.__ModuleLoader__.load({
                 }, '移除绑定'),
               )),
             ),
-          h('h3', { className: 'sw-section-title sw-section-sub' }, '添加抖音账号'),
-          h('p', { className: 'sw-muted' }, '先在一个新的 ego profile 里登录另一个抖音号，再回来绑定。'),
-          renderBindForm(),
+          addingAccount || accounts.length === 0 ? h('div', null,
+            h('h3', { className: 'sw-section-title sw-section-sub' }, '添加抖音账号'),
+            h('p', { className: 'sw-muted' }, '先在一个新的 ego profile 里登录另一个抖音号，再回来绑定。'),
+            renderBindForm(),
+          ) : null,
         ),
 
         h('section', { className: 'sw-card sw-compose-only' },
@@ -745,6 +762,7 @@ const CSS = `
 .sw-accounts-mode .sw-dashboard-only, .sw-accounts-mode .sw-compose-only { display: none; }
 .sw-steps { margin: 8px 0 14px; padding-left: 20px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.8; }
 .sw-bind-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 520px; }
+.sw-account-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .sw-account-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .sw-account-row { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
 .sw-avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; background: var(--dsw-alias-bg-layer-1); }
