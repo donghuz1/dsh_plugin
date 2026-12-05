@@ -192,7 +192,10 @@ window.__ModuleLoader__.load({
         try {
           const response = await fetch(`${API}/drafts?account=${encodeURIComponent(accountId)}`, { headers: { accept: 'application/json' } })
           const result = await response.json().catch(() => null)
-          if (!response.ok || result?.ok !== true) throw new Error(result?.error ?? `草稿读取失败（HTTP ${response.status}）`)
+          if (!response.ok || result?.ok !== true) {
+            if (response.status === 404) throw new Error('草稿接口未加载（HTTP 404）：请完全退出并重启 DSH 后再试')
+            throw new Error(result?.error ?? `草稿读取失败（HTTP ${response.status}）`)
+          }
           setDrafts(Array.isArray(result.drafts) ? result.drafts : [])
         } catch (error) {
           setDraftError(error instanceof Error ? error.message : String(error))
