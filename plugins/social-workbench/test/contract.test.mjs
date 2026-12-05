@@ -46,6 +46,9 @@ test('client.js 是生成物且带齐运行时字符串', async () => {
   assert.ok(client.includes("const API = 'api/social-workbench'"))
   assert.ok(client.includes('/dashboard'))
   assert.ok(client.includes('/sync'))
+  assert.ok(client.includes('选择一个平台进入'))
+  assert.ok(client.includes('小红书'))
+  assert.ok(client.includes('DouyinDashboard'))
 })
 
 test('本机 CLI 入口存在且不依赖 node_modules', () => {

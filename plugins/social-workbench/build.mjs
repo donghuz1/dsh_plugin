@@ -39,6 +39,8 @@ for (const marker of [
   '/dashboard',
   '/sync',
   '社交工作台',
+  '选择一个平台进入',
+  '小红书',
 ]) {
   if (!generated.includes(marker)) throw new Error(`client.js 缺少运行时标记：${marker}`)
 }

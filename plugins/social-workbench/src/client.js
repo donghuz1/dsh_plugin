@@ -11,6 +11,14 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const PANEL_ID = 'social-workbench'
     const API = 'api/social-workbench'
+    const PLATFORMS = [
+      { id: 'douyin', name: '抖音', desc: '作品与四项互动（只读）', status: '可用', available: true, color: '#fe2c55' },
+      { id: 'xiaohongshu', name: '小红书', desc: '数据与发布（P2）', status: 'P2 规划', available: false, color: '#ff2442' },
+      { id: 'bilibili', name: 'B 站', desc: '数据与发布（P2）', status: 'P2 规划', available: false, color: '#00a1d6' },
+      { id: 'tiktok', name: 'TikTok', desc: '国际平台（暂缓）', status: '暂缓', available: false, color: '#111111' },
+      { id: 'instagram', name: 'Instagram', desc: '国际平台（暂缓）', status: '暂缓', available: false, color: '#e1306c' },
+      { id: 'x', name: 'X', desc: '国际平台（暂缓）', status: '暂缓', available: false, color: '#111111' },
+    ]
 
     const numberFormat = new Intl.NumberFormat('zh-CN')
 
@@ -86,7 +94,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Panel() {
+    function DouyinDashboard(props) {
       const [state, setState] = React.useState({ status: 'loading', data: null, error: null })
       const [syncing, setSyncing] = React.useState(false)
       const alive = React.useRef(true)
@@ -131,14 +139,18 @@ window.__ModuleLoader__.load({
       const totals = data?.totals ?? { posts: 0, digg: 0, comment: 0, share: 0, collect: 0 }
       const lastRun = data?.lastRun ?? null
 
-      return h('div', { className: 'sw-root' },
-        h('style', null, CSS),
+      return h('div', { className: 'sw-page' },
         h('header', { className: 'sw-header' },
           h('div', null,
             h('h1', { className: 'sw-title' }, '社交工作台'),
             h('p', { className: 'sw-subtitle' }, '抖音 · 官方 CLI 只读数据'),
           ),
           h('div', { className: 'sw-actions' },
+            h('button', {
+              className: 'sw-button sw-button-ghost',
+              type: 'button',
+              onClick: props.onBack,
+            }, '← 平台'),
             lastRun === null ? null : h('span', { className: 'sw-muted' }, `上次同步 ${formatDateTime(lastRun.finishedAt)}`),
             h('button', {
               className: 'sw-button',
@@ -222,6 +234,47 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function PlatformHome(props) {
+      return h('div', { className: 'sw-page' },
+        h('header', { className: 'sw-header' },
+          h('div', null,
+            h('h1', { className: 'sw-title' }, '社交工作台'),
+            h('p', { className: 'sw-subtitle' }, '选择一个平台进入'),
+          ),
+        ),
+        h('section', { className: 'sw-platforms' },
+          PLATFORMS.map(platform => h('button', {
+            key: platform.id,
+            type: 'button',
+            className: 'sw-platform-card',
+            disabled: !platform.available,
+            onClick: platform.available ? () => props.onSelect(platform.id) : undefined,
+          },
+            h('span', { className: 'sw-platform-name' },
+              h('span', { className: 'sw-platform-dot', style: { background: platform.color } }),
+              platform.name,
+            ),
+            h('span', { className: 'sw-platform-desc' }, platform.desc),
+            h('span', { className: `sw-platform-badge${platform.available ? ' sw-platform-badge-ok' : ''}` }, platform.status),
+          )),
+        ),
+        h('footer', { className: 'sw-footer' },
+          h('span', null, '当前只有抖音通过官方 CLI 接入'),
+          h('span', null, '小红书 / B 站 / 国际平台按路线图推进'),
+        ),
+      )
+    }
+
+    function Workbench() {
+      const [platform, setPlatform] = React.useState(null)
+      return h('div', { className: 'sw-root' },
+        h('style', null, CSS),
+        platform === 'douyin'
+          ? h(DouyinDashboard, { onBack: () => setPlatform(null) })
+          : h(PlatformHome, { onSelect: setPlatform }),
+      )
+    }
+
     function Icon(props) {
       const size = props?.size ?? 18
       const color = props?.active ? 'var(--dsw-alias-brand-primary)' : 'currentColor'
@@ -236,7 +289,7 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('main', () => ctx.slots.register({
         name: 'main',
         key: PANEL_ID,
-      }, Panel))
+      }, Workbench))
       ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
         name: 'sidebar.panellist',
         id: PANEL_ID,
@@ -288,8 +341,18 @@ const CSS = `
 .sw-empty-inline { padding: 8px 0; }
 .sw-error { border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; }
 .sw-footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--dsw-alias-label-secondary); font-size: 11px; margin-top: 8px; }
+.sw-platforms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.sw-platform-card { text-align: left; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: 10px; padding: 14px; cursor: pointer; color: inherit; display: flex; flex-direction: column; gap: 6px; min-height: 116px; }
+.sw-platform-card:disabled { cursor: default; opacity: 0.55; }
+.sw-platform-card:hover:not(:disabled) { border-color: var(--dsw-alias-brand-primary); }
+.sw-platform-name { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.sw-platform-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.sw-platform-desc { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+.sw-platform-badge { margin-top: auto; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.sw-platform-badge-ok { color: var(--dsw-alias-state-success-primary); }
 @media (max-width: 760px) {
   .sw-root { padding: 16px; }
+  .sw-platforms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sw-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sw-row { grid-template-columns: minmax(0, 1fr) 70px repeat(4, 42px); }
 }
