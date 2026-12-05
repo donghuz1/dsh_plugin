@@ -120,6 +120,7 @@
 - 已完成：Host 路由 `/accounts`、`/accounts/detect`、`/accounts/bind`、`/accounts/remove`；dashboard/web-sync/image-note 改为按 accountId 解析绑定 profile。
 - 限制：CLI 只读数据仍为单账号（官方 CLI 一次只能登一个号）。
 - 待验证：本轮新增 Host 路由需要重启应用；重启后实测引导、账号切换、文件上传与草稿。
+- 调整：看板只展示当前账号的网页数据；CLI 只读数据移到 Agent 工具与 CLI，不再出现在看板。
 - 待办：发布后自动回读作品/指标；草稿列表与清理；首跑仅自己可见策略固化。
 
 ## 待确认
