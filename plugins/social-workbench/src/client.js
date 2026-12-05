@@ -44,12 +44,6 @@ window.__ModuleLoader__.load({
       return Number(stats?.digg ?? 0) + Number(stats?.comment ?? 0) + Number(stats?.share ?? 0) + Number(stats?.collect ?? 0)
     }
 
-    function authLabel(account) {
-      if (account === null || account === undefined) return { text: '未同步', tone: 'muted' }
-      if (account.authStatus === 'valid') return { text: '已授权', tone: 'ok' }
-      if (account.authStatus === 'expired') return { text: '授权过期', tone: 'warn' }
-      return { text: `授权状态：${account.authStatus ?? '未知'}`, tone: 'warn' }
-    }
 
     function TrendChart(props) {
       const days = props.days
@@ -374,9 +368,6 @@ window.__ModuleLoader__.load({
       )
 
       const data = state.data
-      const cliAccount = data?.account ?? null
-      const auth = authLabel(cliAccount)
-      const totals = data?.totals ?? { posts: 0, digg: 0, comment: 0, share: 0, collect: 0 }
       const webTotals = data?.web?.totals ?? { works: 0, plays: 0, likes: 0, comments: 0, shares: 0, collects: 0, followerGain: 0 }
       const dataAccountLabel = accounts.find(account => account.accountId === data?.webAccount)?.nickname ?? '—'
       const trendDays = (data?.web?.days?.length ?? 0) > 0
@@ -418,13 +409,13 @@ window.__ModuleLoader__.load({
               type: 'button',
               onClick: props.onBack,
             }, '← 平台'),
-            lastRun === null ? null : h('span', { className: 'sw-muted' }, `上次同步 ${formatDateTime(lastRun.finishedAt)}`),
+            lastRun === null ? null : h('span', { className: 'sw-muted' }, `CLI 上次同步 ${formatDateTime(lastRun.finishedAt)}`),
             h('button', {
               className: 'sw-button',
               type: 'button',
               onClick: () => { void sync() },
               disabled: syncing,
-            }, syncing ? '同步中…' : '同步'),
+            }, syncing ? 'CLI 同步中…' : '同步 CLI'),
             h('button', {
               className: 'sw-button sw-button-ghost',
               type: 'button',
@@ -505,41 +496,6 @@ window.__ModuleLoader__.load({
             )),
           ),
           h('div', { className: 'sw-empty-inline' }, `来自创作中心列表，共 ${formatNumber(data.web.totals.works)} 条；播放合计 ${formatNumber(data.web.totals.plays)}`),
-        ),
-
-        h('section', { className: 'sw-card sw-dashboard-only' },
-          h('h2', { className: 'sw-section-title' }, 'CLI 只读数据（当前 CLI 登录账号，不随账号切换）'),
-          h('div', { className: 'sw-empty-inline' }, `CLI 汇总：作品 ${formatNumber(totals.posts)}，点赞 ${formatNumber(totals.digg)}，评论 ${formatNumber(totals.comment)}，分享 ${formatNumber(totals.share)}，收藏 ${formatNumber(totals.collect)}${cliAccount === null ? '' : ` · ${auth.text}`}`),
-          state.status === 'loading' && data === null
-            ? h('div', { className: 'sw-empty' }, '加载中…')
-            : (data?.posts?.length ?? 0) === 0
-              ? h('div', { className: 'sw-empty' }, '还没有数据。先执行 douyin-open-cli auth login，再点「同步」。')
-              : h('div', { className: 'sw-table' },
-                h('div', { className: 'sw-row sw-row-head' },
-                  h('span', null, '作品'),
-                  h('span', null, '发布'),
-                  h('span', null, '赞'),
-                  h('span', null, '评'),
-                  h('span', null, '转'),
-                  h('span', null, '藏'),
-                ),
-                data.posts.map(post => h('a', {
-                  key: post.postId,
-                  className: 'sw-row',
-                  href: post.url === '' ? undefined : post.url,
-                  target: '_blank',
-                  rel: 'noreferrer',
-                  title: post.description === '' ? post.title : post.description,
-                },
-                  h('span', { className: 'sw-post-title' }, post.title),
-                  h('span', { className: 'sw-muted' }, formatDate(post.publishedAt)),
-                  h('span', null, formatNumber(post.stats.digg)),
-                  h('span', null, formatNumber(post.stats.comment)),
-                  h('span', null, formatNumber(post.stats.share)),
-                  h('span', null, formatNumber(post.stats.collect)),
-                )),
-                data.posts.length >= 30 ? h('div', { className: 'sw-empty-inline' }, '只展示最近 30 条作品。') : null,
-              ),
         ),
 
         needsOnboarding ? h('section', { className: 'sw-card sw-onboarding-only' },
