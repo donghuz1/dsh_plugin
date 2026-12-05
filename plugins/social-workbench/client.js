@@ -59,6 +59,15 @@ window.__ModuleLoader__.load({
       if (days.length === 0) {
         return h('div', { className: 'sw-empty-inline' }, '还没有趋势数据：每天同步一次后会累积。')
       }
+      if (days.length < 2) {
+        const latest = days[days.length - 1]
+        const values = interactionsOf(latest.stats)
+        return h('div', { className: 'sw-chart-single' },
+          h('div', { className: 'sw-chart-single-value' }, formatNumber(values)),
+          h('div', { className: 'sw-muted' }, `${latest.date} · 赞 ${formatNumber(latest.stats.digg)} / 评 ${formatNumber(latest.stats.comment)} / 转 ${formatNumber(latest.stats.share)} / 藏 ${formatNumber(latest.stats.collect)}`),
+          h('div', { className: 'sw-chart-single-note' }, '只有 1 天的快照，画不出趋势曲线；每天同步一次后会累积。'),
+        )
+      }
       const values = days.map(day => interactionsOf(day.stats))
       const max = Math.max(...values, 1)
       const width = 520
@@ -474,7 +483,7 @@ window.__ModuleLoader__.load({
         ),
 
         h('section', { className: 'sw-card sw-dashboard-only' },
-          h('h2', { className: 'sw-section-title' }, '互动趋势（当前账号）'),
+          h('h2', { className: 'sw-section-title' }, `互动趋势 · ${accountLabel}`),
           h(TrendChart, { days: trendDays }),
         ),
 
@@ -748,6 +757,9 @@ const CSS = `
 .sw-stat-value { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sw-section-title { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
 .sw-chart { width: 100%; }
+.sw-chart-single { display: flex; flex-direction: column; gap: 4px; padding: 6px 2px 2px; }
+.sw-chart-single-value { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sw-chart-single-note { color: var(--dsw-alias-label-secondary); font-size: 11px; margin-top: 4px; }
 .sw-chart svg { width: 100%; height: 120px; display: block; }
 .sw-chart-area { fill: color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); }
 .sw-chart-line { fill: none; stroke: var(--dsw-alias-brand-primary); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
