@@ -1,0 +1,79 @@
+{
+  "ok": true,
+  "data": {
+    "err_no": 0,
+    "err_msg": "success",
+    "log_id": "fixture-page1",
+    "data": {
+      "Cursor": 1750000000000,
+      "HasMore": true,
+      "ItemIds": [7000000000000000001, 7000000000000000002],
+      "AwemeList": [
+        {
+          "ItemInfo": {
+            "BaseInfo": {
+              "Id": 7000000000000000001,
+              "CreateTime": 1767225600,
+              "GroupId": 7000000000000000001,
+              "OpenUserId": "_0008fixture",
+              "Desc": "#测试 #社交工作台\n第一条作品的描述",
+              "Caption": "",
+              "ItemTitle": "第一条"
+            },
+            "MarkerInfo": { "IsCollected": false },
+            "StatusInfo": { "IsUserDigged": false },
+            "ShareInfo": { "Url": "https://www.iesdouyin.com/share/video/7000000000000000001/" },
+            "VideoInfo": {
+              "Cover": {
+                "Width": 540,
+                "Height": 720,
+                "Uri": "cover-1",
+                "UrlList": ["https://example.invalid/cover-1.jpg"]
+              }
+            },
+            "StatisticsInfo": {
+              "CommentCountI64": 3,
+              "DiggCountI64": 10,
+              "ShareCountI64": 2,
+              "CollectCount": 5
+            },
+            "Images": []
+          }
+        },
+        {
+          "ItemInfo": {
+            "BaseInfo": {
+              "Id": 7000000000000000002,
+              "CreateTime": 1767139200,
+              "GroupId": 7000000000000000002,
+              "OpenUserId": "_0008fixture",
+              "Desc": "第二条只有描述",
+              "Caption": "",
+              "ItemTitle": ""
+            },
+            "MarkerInfo": { "IsCollected": true },
+            "StatusInfo": { "IsUserDigged": false },
+            "ShareInfo": { "Url": "https://www.iesdouyin.com/share/note/7000000000000000002/" },
+            "VideoInfo": {
+              "Cover": {
+                "Width": 1080,
+                "Height": 1440,
+                "Uri": "cover-2",
+                "UrlList": ["https://example.invalid/cover-2.jpg"]
+              }
+            },
+            "StatisticsInfo": {
+              "CommentCountI64": 1,
+              "DiggCountI64": 4,
+              "ShareCountI64": 0,
+              "CollectCount": 2
+            },
+            "Images": [{ "UrlList": ["https://example.invalid/image-1.webp"] }]
+          }
+        }
+      ],
+      "FilterReason": {}
+    }
+  },
+  "meta": { "schema_version": "1" }
+}

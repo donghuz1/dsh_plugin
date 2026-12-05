@@ -1,0 +1,48 @@
+{
+  "ok": true,
+  "data": {
+    "err_no": 0,
+    "err_msg": "success",
+    "log_id": "fixture-page2",
+    "data": {
+      "Cursor": 0,
+      "HasMore": false,
+      "ItemIds": [7000000000000000003],
+      "AwemeList": [
+        {
+          "ItemInfo": {
+            "BaseInfo": {
+              "Id": 7000000000000000003,
+              "CreateTime": 1767052800,
+              "GroupId": 7000000000000000003,
+              "OpenUserId": "_0008fixture",
+              "Desc": "第三条第描述",
+              "Caption": "",
+              "ItemTitle": ""
+            },
+            "MarkerInfo": { "IsCollected": false },
+            "StatusInfo": { "IsUserDigged": false },
+            "ShareInfo": { "Url": "https://www.iesdouyin.com/share/video/7000000000000000003/" },
+            "VideoInfo": {
+              "Cover": {
+                "Width": 540,
+                "Height": 720,
+                "Uri": "cover-3",
+                "UrlList": ["https://example.invalid/cover-3.jpg"]
+              }
+            },
+            "StatisticsInfo": {
+              "CommentCountI64": 0,
+              "DiggCountI64": 0,
+              "ShareCountI64": 0,
+              "CollectCount": 0
+            },
+            "Images": []
+          }
+        }
+      ],
+      "FilterReason": {}
+    }
+  },
+  "meta": { "schema_version": "1" }
+}

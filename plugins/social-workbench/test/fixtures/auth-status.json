@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "data": {
+    "credential_status": "valid",
+    "expires_at": "2026-12-05T16:25:48.296743+08:00",
+    "logged_in": true,
+    "missing_scopes": [],
+    "open_id": "_0008fixture",
+    "reauthorization_required": false,
+    "required_scopes": [
+      "user_info",
+      "user.video.engagement.records",
+      "user.video.list.info"
+    ]
+  },
+  "meta": { "schema_version": "1" }
+}

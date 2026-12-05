@@ -1,0 +1,38 @@
+# @local/dsh-social-workbench
+
+在 DSH 里放一个社交账号工作台：汇总抖音账号的作品与互动数据，提供 `main` 面板、侧栏入口和 Agent 查询工具。
+
+当前是 P0：只有抖音只读数据。
+
+## 数据来源
+
+- 官方 `douyin-open-cli`（本机已登录）。当前版本只提供自己的作品列表、作品文本与收藏，没有播放量、粉丝数和发布能力。
+- 数据存放在 `$DSH_HOME/social-workbench/workbench.sqlite`（默认 `~/.dsh/social-workbench/`）。
+
+## 使用
+
+- 面板：侧栏的「社交工作台」图标，或插件页打开。
+- 同步：面板右上角「同步」，或命令行：
+
+```bash
+node bin/social-cli.mjs status      # 授权状态与上次同步
+node bin/social-cli.mjs sync        # 拉一次抖音作品快照
+node bin/social-cli.mjs dashboard   # 打印看板 JSON
+```
+
+- Agent 工具：`social_workbench_report`，返回当前账号与作品汇总。
+
+## 限制
+
+- 依赖 `douyin-open-cli` 的安装与扫码登录；登录态约一天有效。
+- 抖音接口当前不返回播放量、完播率、粉丝数；看板只展示作品与四项互动。
+- 发布、草稿、浏览器自动化属于 P1，不在本插件内。
+- 不读取、不存储任何 token；凭据由 `douyin-open-cli` 自己管理。
+
+## 门禁
+
+```bash
+node build.mjs
+node --check client.js
+node --test 'test/*.test.mjs'
+```
