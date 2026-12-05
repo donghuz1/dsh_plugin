@@ -22,6 +22,15 @@ node bin/social-cli.mjs dashboard   # 打印看板 JSON
 
 - Agent 工具：`social_workbench_report`，返回当前账号与作品汇总。
 
+## P1 环境体检
+
+```bash
+node bin/ego-doctor.mjs                                  # ego 是否可用、有哪些 profile
+node bin/ego-doctor.mjs --profile dsh-social --check-login
+```
+
+专用 profile 可用 `--profile` 或 `EGO_PROFILE` 指定；P1 的草稿/发布流程会在该 profile 里创建 TaskSpace。
+
 ## 限制
 
 - 依赖 `douyin-open-cli` 的安装与扫码登录；登录态约一天有效。
