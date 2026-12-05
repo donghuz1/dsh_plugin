@@ -125,6 +125,8 @@ window.__ModuleLoader__.load({
       })
       const filesRef = React.useRef([])
       filesRef.current = compose.files
+      const accountIdRef = React.useRef(accountId)
+      accountIdRef.current = accountId
       const alive = React.useRef(true)
 
       React.useEffect(() => () => {
@@ -169,13 +171,14 @@ window.__ModuleLoader__.load({
       }, [accountId])
 
       const load = React.useCallback(async () => {
+        const requestedAccount = accountId
         try {
-          const response = await fetch(`${API}/dashboard?account=${encodeURIComponent(accountId)}`, { headers: { accept: 'application/json' } })
+          const response = await fetch(`${API}/dashboard?account=${encodeURIComponent(requestedAccount)}`, { headers: { accept: 'application/json' } })
           if (!response.ok) throw new Error(`读取失败（HTTP ${response.status}）`)
           const data = await response.json()
-          if (alive.current) setState({ status: 'ready', data, error: null })
+          if (alive.current && accountIdRef.current === requestedAccount) setState({ status: 'ready', data, error: null })
         } catch (error) {
-          if (alive.current) setState({ status: 'error', data: null, error: error instanceof Error ? error.message : String(error) })
+          if (alive.current && accountIdRef.current === requestedAccount) setState({ status: 'error', data: null, error: error instanceof Error ? error.message : String(error) })
         }
       }, [accountId])
 
@@ -365,7 +368,10 @@ window.__ModuleLoader__.load({
       const cliAccount = data?.account ?? null
       const auth = authLabel(cliAccount)
       const totals = data?.totals ?? { posts: 0, digg: 0, comment: 0, share: 0, collect: 0 }
-      const webTotals = data?.web?.totals ?? { plays: 0, followerGain: 0, works: 0 }
+      const webTotals = data?.web?.totals ?? { works: 0, plays: 0, likes: 0, comments: 0, shares: 0, collects: 0, followerGain: 0 }
+      const trendDays = (data?.web?.days?.length ?? 0) > 0
+        ? data.web.days.map(day => ({ date: day.date, stats: { digg: day.stats.likes, comment: day.stats.comments, share: day.stats.shares, collect: day.stats.collects } }))
+        : (data?.days ?? [])
       const lastRun = data?.lastRun ?? null
 
       return h('div', { className: `sw-page${view === 'compose' ? ' sw-compose-mode' : ''}${view === 'accounts' ? ' sw-accounts-mode' : ''}${needsOnboarding ? ' sw-onboarding-mode' : ''}` },
@@ -445,29 +451,26 @@ window.__ModuleLoader__.load({
 
         h('section', { className: 'sw-card sw-dashboard-only' },
           h('div', { className: 'sw-account' },
-            h('span', { className: `sw-pill sw-pill-${auth.tone}` }, auth.text),
-            h('span', { className: 'sw-account-id' }, cliAccount === null ? '尚未同步 CLI 账号' : `CLI 账号 ${String(cliAccount.accountId).slice(0, 8)}…`),
-            cliAccount?.expiresAt ? h('span', { className: 'sw-muted' }, `授权到期 ${formatDateTime(cliAccount.expiresAt)}`) : null,
-            cliAccount === null ? null : h('span', { className: 'sw-muted' }, 'CLI 数据来自 douyin-open-cli'),
+            selectedAccount?.avatar ? h('img', { className: 'sw-avatar', src: selectedAccount.avatar, alt: '' }) : null,
+            h('span', { className: 'sw-account-id' }, `当前账号：${accountLabel}`),
+            h('span', { className: 'sw-muted' }, `ego profile ${selectedAccount?.egoProfile ?? '—'}`),
+            h('span', { className: 'sw-muted' }, `网页数据更新于 ${formatDateTime(data?.web?.totals?.updatedAt)}`),
+            h('span', { className: 'sw-muted' }, '底部 CLI 数据是另一个登录态，不随账号切换'),
           ),
           h('div', { className: 'sw-stats' },
-            h(StatCard, {
-              label: '作品',
-              value: totals.posts,
-              hint: data?.works?.unavailable > 0 ? `另有 ${data.works.unavailable} 条无详情` : undefined,
-            }),
-            h(StatCard, { label: '点赞', value: totals.digg }),
-            h(StatCard, { label: '评论', value: totals.comment }),
-            h(StatCard, { label: '分享', value: totals.share }),
-            h(StatCard, { label: '收藏', value: totals.collect }),
-            h(StatCard, { label: '播放（网页）', value: webTotals.plays }),
-            h(StatCard, { label: '吸粉（网页）', value: webTotals.followerGain }),
+            h(StatCard, { label: '作品', value: webTotals.works }),
+            h(StatCard, { label: '播放', value: webTotals.plays }),
+            h(StatCard, { label: '点赞', value: webTotals.likes }),
+            h(StatCard, { label: '评论', value: webTotals.comments }),
+            h(StatCard, { label: '分享', value: webTotals.shares }),
+            h(StatCard, { label: '收藏', value: webTotals.collects }),
+            h(StatCard, { label: '吸粉', value: webTotals.followerGain }),
           ),
         ),
 
         h('section', { className: 'sw-card sw-dashboard-only' },
-          h('h2', { className: 'sw-section-title' }, '每日互动趋势'),
-          h(TrendChart, { days: data?.days ?? [] }),
+          h('h2', { className: 'sw-section-title' }, '互动趋势（当前账号）'),
+          h(TrendChart, { days: trendDays }),
         ),
 
         (data?.web?.works?.length ?? 0) === 0 ? null : h('section', { className: 'sw-card sw-dashboard-only' },
@@ -494,7 +497,8 @@ window.__ModuleLoader__.load({
         ),
 
         h('section', { className: 'sw-card sw-dashboard-only' },
-          h('h2', { className: 'sw-section-title' }, '作品'),
+          h('h2', { className: 'sw-section-title' }, 'CLI 只读数据（当前 CLI 登录账号，不随账号切换）'),
+          h('div', { className: 'sw-empty-inline' }, `CLI 汇总：作品 ${formatNumber(totals.posts)}，点赞 ${formatNumber(totals.digg)}，评论 ${formatNumber(totals.comment)}，分享 ${formatNumber(totals.share)}，收藏 ${formatNumber(totals.collect)}${cliAccount === null ? '' : ` · ${auth.text}`}`),
           state.status === 'loading' && data === null
             ? h('div', { className: 'sw-empty' }, '加载中…')
             : (data?.posts?.length ?? 0) === 0
