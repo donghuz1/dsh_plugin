@@ -110,8 +110,9 @@
 ## P1 进度（2026-12-05）
 
 - 已完成：ego 脚本封装（`lib/ego.mjs`）、`bin/ego-doctor.mjs`、profile 列表解析与单测。
-- 待办：创建专用 ego profile 并登录抖音创作中心；图文草稿/发布流程；创作中心播放量/粉丝数补位。
-- 阻塞：需要用户创建或选择专用 ego profile，并完成抖音扫码登录。
+- 已完成：专用 ego profile `dsh-social`（Profile 4）已登录抖音创作中心。
+- 已完成：图文草稿链路（`lib/douyin-web.mjs` + `bin/douyin-draft.mjs`）真机跑通；草稿以「上次未发布的图文」出现在发布页，`dsh-social` 上已留一条测试草稿（标题「DSH 工作台测试草稿」）。
+- 待办：把草稿/发布接进 Host 路由与工作台 UI；创作中心播放量/粉丝数补位；发布二次确认与首跑仅自己可见策略。
 
 ## 待确认
 

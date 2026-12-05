@@ -22,6 +22,17 @@ node bin/social-cli.mjs dashboard   # 打印看板 JSON
 
 - Agent 工具：`social_workbench_report`，返回当前账号与作品汇总。
 
+## P1 图文草稿
+
+```bash
+node bin/douyin-draft.mjs \
+  --image /abs/a.png --image /abs/b.png \
+  --title "测试草稿" --desc "流程验证" \
+  --topics 测试,工作台 --visibility private --profile dsh-social
+```
+
+默认点「暂存离开」存草稿，不动发布按钮；加 `--publish` 才会真正发布。抖音的草稿会以「上次未发布的图文」出现在发布页，而不是内容管理的列表里。
+
 ## P1 环境体检
 
 ```bash
