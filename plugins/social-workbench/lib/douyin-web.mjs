@@ -129,3 +129,110 @@ export async function publishImageNote(input, options) {
   })
   return { ...result, payload: { ...value, images: value.images.map(image => path.basename(image)) } }
 }
+
+/** 中文数字（万/亿）转整数。 */
+export function parseChineseNumber(value) {
+  if (typeof value === 'number') return value
+  if (typeof value !== 'string') return 0
+  const text = value.replace(/,/g, '').trim()
+  if (text === '') return 0
+  const match = text.match(/^(-?\d+(?:\.\d+)?)(万|亿)?/)
+  if (match === null) return 0
+  const base = Number(match[1])
+  if (!Number.isFinite(base)) return 0
+  const unit = match[2] === '万' ? 10_000 : match[2] === '亿' ? 100_000_000 : 1
+  return Math.round(base * unit)
+}
+
+/** 解析「2026年09月04日 23:47」为 ISO（东八区）。 */
+export function parsePublishText(value) {
+  if (typeof value !== 'string') return null
+  const match = value.trim().match(/^(\d{4})年(\d{2})月(\d{2})日\s+(\d{2}):(\d{2})$/)
+  if (match === null) return null
+  return `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:00+08:00`
+}
+
+/** 把作品卡片归一化为一条网页指标。 */
+export function normalizeWebWork(raw) {
+  if (raw === null || typeof raw !== 'object') return null
+  const metrics = raw.metrics ?? {}
+  const title = typeof raw.title === 'string' ? raw.title.trim() : ''
+  const publishedAt = parsePublishText(raw.publishText)
+  if (title === '' || publishedAt === null) return null
+  return {
+    workKey: `${publishedAt}|${title}`,
+    title,
+    publishedAt,
+    plays: parseChineseNumber(metrics['播放']),
+    likes: parseChineseNumber(metrics['点赞']),
+    comments: parseChineseNumber(metrics['评论']),
+    shares: parseChineseNumber(metrics['分享']),
+    collects: parseChineseNumber(metrics['收藏']),
+    scrapeRate: metrics['划走率'] ?? '',
+    followerGain: parseChineseNumber(metrics['吸粉量']),
+    rawMetrics: metrics,
+  }
+}
+
+/** 生成采集创作中心作品列表的 ego 脚本。 */
+function buildCollectScript(profileId) {
+  const space = `dsh-social-creator-${Date.now()}`
+  return `
+const task = await taskSpace(${JSON.stringify(space)}, { profileId: ${JSON.stringify(profileId)} })
+try {
+  const page = task.page('p1')
+  await page.goto('https://creator.douyin.com/creator-micro/content/manage')
+  await page.waitForTimeout(4000)
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await page.evaluate(() => {
+      const scroller = [...document.querySelectorAll('*')]
+        .find(element => String(element.className).includes('list-scroll'))
+      if (scroller) scroller.scrollTop = scroller.scrollHeight
+    })
+    await page.waitForTimeout(1200)
+  }
+  const data = await page.evaluate(() => {
+    const text = element => element ? (element.textContent ?? '').replace(/\s+/g, ' ').trim() : ''
+    const articles = [...document.querySelectorAll('article')]
+      .filter(article => String(article.className).includes('creator-work-card'))
+    const works = articles.map(article => {
+      const title = text(article.querySelector('[class*="creator-work-card__title"]'))
+      const publishText = text(article.querySelector('[class*="creator-work-card__publish"]'))
+      const metrics = {}
+      for (const item of article.querySelectorAll('[class*="metric-item-container"]')) {
+        const label = text(item.querySelector('[class*="metric-label"]'))
+        const value = text(item.querySelector('[class*="metric-value"]'))
+        if (label !== '') metrics[label] = value
+      }
+      return { title, publishText, metrics }
+    })
+    return { works, count: articles.length }
+  })
+  console.log(${JSON.stringify(EGO_MARKER)} + JSON.stringify({ ok: true, ...data }))
+  await task.finish({ keep: [] })
+} catch (error) {
+  await task.finish({ keep: [] }).catch(() => {})
+  console.log(${JSON.stringify(EGO_MARKER)} + JSON.stringify({ ok: false, error: String(error && error.message ? error.message : error) }))
+}
+`
+}
+
+/** 采集创作中心「内容管理」页的作品指标。 */
+export async function collectCreatorWorks(options) {
+  if (typeof options?.profileId !== 'string' || options.profileId === '') throw new Error('缺少 ego profileId')
+  const result = await runEgoScript(buildCollectScript(options.profileId), {
+    timeout: options.timeout ?? 180_000,
+  })
+  if (result.ok !== true) throw new Error(result.error ?? '创作中心采集失败')
+  const works = (result.works ?? []).map(normalizeWebWork).filter(Boolean)
+  const totals = works.reduce((total, work) => ({
+    works: total.works + 1,
+    plays: total.plays + work.plays,
+    likes: total.likes + work.likes,
+    comments: total.comments + work.comments,
+    shares: total.shares + work.shares,
+    collects: total.collects + work.collects,
+    followerGain: total.followerGain + work.followerGain,
+  }), { works: 0, plays: 0, likes: 0, comments: 0, shares: 0, collects: 0, followerGain: 0 })
+  return { ok: true, works, totals, collectedAt: new Date().toISOString() }
+}

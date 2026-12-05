@@ -100,6 +100,19 @@ window.__ModuleLoader__.load({
     function DouyinDashboard(props) {
       const [state, setState] = React.useState({ status: 'loading', data: null, error: null })
       const [syncing, setSyncing] = React.useState(false)
+      const [webSyncing, setWebSyncing] = React.useState(false)
+      const [composeOpen, setComposeOpen] = React.useState(false)
+      const [compose, setCompose] = React.useState({
+        images: '',
+        title: '',
+        description: '',
+        topics: '',
+        visibility: 'private',
+        mode: 'draft',
+        busy: false,
+        message: null,
+        error: null,
+      })
       const alive = React.useRef(true)
 
       React.useEffect(() => () => { alive.current = false }, [])
@@ -136,10 +149,60 @@ window.__ModuleLoader__.load({
         }
       }, [load])
 
+      const syncWeb = React.useCallback(async () => {
+        setWebSyncing(true)
+        try {
+          const response = await fetch(`${API}/douyin/web-sync`, { method: 'POST', headers: { accept: 'application/json' } })
+          const result = await response.json().catch(() => null)
+          if (!response.ok) throw new Error(result?.error ?? `网页同步失败（HTTP ${response.status}）`)
+          await load()
+        } catch (error) {
+          setState(current => ({ ...current, status: 'error', error: error instanceof Error ? error.message : String(error) }))
+        } finally {
+          setWebSyncing(false)
+        }
+      }, [load])
+
+      const updateCompose = React.useCallback(field => event => {
+        const value = event.target.value
+        setCompose(current => ({ ...current, [field]: value }))
+      }, [])
+
+      const submitCompose = React.useCallback(async () => {
+        const images = compose.images.split(/\r?\n/).map(value => value.trim()).filter(Boolean)
+        const payload = {
+          images,
+          title: compose.title,
+          description: compose.description,
+          topics: compose.topics.split(',').map(value => value.trim()).filter(Boolean),
+          visibility: compose.visibility,
+          mode: compose.mode,
+        }
+        if (compose.mode === 'publish' && !window.confirm('确认发布？发布后作品会进入抖音账号。建议先用「仅自己可见」验证。')) return
+        setCompose(current => ({ ...current, busy: true, message: null, error: null }))
+        try {
+          const response = await fetch(`${API}/douyin/image-note`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify(payload),
+          })
+          const result = await response.json().catch(() => null)
+          if (!response.ok || result?.ok !== true) throw new Error(result?.error ?? `提交失败（HTTP ${response.status}）`)
+          const message = compose.mode === 'publish'
+            ? (result.publishConfirmed ? '已发布，请到内容管理确认' : '已提交，请在浏览器里确认结果')
+            : (result.draftPrompt ? '草稿已保存：发布页会提示「上次未发布的图文」' : '已提交草稿，请到创作中心确认')
+          setCompose(current => ({ ...current, busy: false, message }))
+          await load()
+        } catch (error) {
+          setCompose(current => ({ ...current, busy: false, error: error instanceof Error ? error.message : String(error) }))
+        }
+      }, [compose, load])
+
       const data = state.data
       const account = data?.account ?? null
       const auth = authLabel(account)
       const totals = data?.totals ?? { posts: 0, digg: 0, comment: 0, share: 0, collect: 0 }
+      const webTotals = data?.web?.totals ?? { plays: 0, followerGain: 0, works: 0 }
       const lastRun = data?.lastRun ?? null
 
       return h('div', { className: 'sw-page' },
@@ -161,6 +224,17 @@ window.__ModuleLoader__.load({
               onClick: () => { void sync() },
               disabled: syncing,
             }, syncing ? '同步中…' : '同步'),
+            h('button', {
+              className: 'sw-button sw-button-ghost',
+              type: 'button',
+              onClick: () => { void syncWeb() },
+              disabled: webSyncing,
+            }, webSyncing ? '网页同步中…' : '同步网页'),
+            h('button', {
+              className: 'sw-button sw-button-ghost',
+              type: 'button',
+              onClick: () => setComposeOpen(open => !open),
+            }, composeOpen ? '收起发布' : '发布图文'),
             h('button', {
               className: 'sw-button sw-button-ghost',
               type: 'button',
@@ -188,12 +262,37 @@ window.__ModuleLoader__.load({
             h(StatCard, { label: '评论', value: totals.comment }),
             h(StatCard, { label: '分享', value: totals.share }),
             h(StatCard, { label: '收藏', value: totals.collect }),
+            h(StatCard, { label: '播放（网页）', value: webTotals.plays }),
+            h(StatCard, { label: '吸粉（网页）', value: webTotals.followerGain }),
           ),
         ),
 
         h('section', { className: 'sw-card' },
           h('h2', { className: 'sw-section-title' }, '每日互动趋势'),
           h(TrendChart, { days: data?.days ?? [] }),
+        ),
+
+        (data?.web?.works?.length ?? 0) === 0 ? null : h('section', { className: 'sw-card' },
+          h('h2', { className: 'sw-section-title' }, '创作中心数据（网页）'),
+          h('div', { className: 'sw-table' },
+            h('div', { className: 'sw-row sw-row-head' },
+              h('span', null, '作品'),
+              h('span', null, '发布'),
+              h('span', null, '播放'),
+              h('span', null, '赞'),
+              h('span', null, '评'),
+              h('span', null, '藏'),
+            ),
+            data.web.works.slice(0, 10).map(work => h('div', { key: work.workKey, className: 'sw-row' },
+              h('span', { className: 'sw-post-title', title: work.title }, work.title),
+              h('span', { className: 'sw-muted' }, formatDate(work.publishedAt)),
+              h('span', null, formatNumber(work.plays)),
+              h('span', null, formatNumber(work.likes)),
+              h('span', null, formatNumber(work.comments)),
+              h('span', null, formatNumber(work.collects)),
+            )),
+          ),
+          h('div', { className: 'sw-empty-inline' }, `来自创作中心列表，共 ${formatNumber(data.web.totals.works)} 条；播放合计 ${formatNumber(data.web.totals.plays)}`),
         ),
 
         h('section', { className: 'sw-card' },
@@ -230,9 +329,56 @@ window.__ModuleLoader__.load({
               ),
         ),
 
+        composeOpen ? h('section', { className: 'sw-card sw-compose' },
+          h('h2', { className: 'sw-section-title' }, '发布图文'),
+          h('div', { className: 'sw-form' },
+            h('label', { className: 'sw-field' },
+              h('span', null, '图片路径（每行一个，至少 2 张）'),
+              h('textarea', { className: 'sw-input sw-textarea', rows: 3, value: compose.images, onChange: updateCompose('images'), placeholder: '/Users/you/Pictures/a.png' }),
+            ),
+            h('label', { className: 'sw-field' },
+              h('span', null, '标题（≤20 字）'),
+              h('input', { className: 'sw-input', maxLength: 20, value: compose.title, onChange: updateCompose('title') }),
+            ),
+            h('label', { className: 'sw-field' },
+              h('span', null, '描述'),
+              h('textarea', { className: 'sw-input sw-textarea', rows: 3, value: compose.description, onChange: updateCompose('description') }),
+            ),
+            h('label', { className: 'sw-field' },
+              h('span', null, '话题（逗号分隔）'),
+              h('input', { className: 'sw-input', value: compose.topics, onChange: updateCompose('topics') }),
+            ),
+            h('label', { className: 'sw-field' },
+              h('span', null, '可见性'),
+              h('select', { className: 'sw-input', value: compose.visibility, onChange: updateCompose('visibility') },
+                h('option', { value: 'private' }, '仅自己可见'),
+                h('option', { value: 'friends' }, '好友可见'),
+                h('option', { value: 'public' }, '公开'),
+              ),
+            ),
+            h('label', { className: 'sw-field' },
+              h('span', null, '动作'),
+              h('select', { className: 'sw-input', value: compose.mode, onChange: updateCompose('mode') },
+                h('option', { value: 'draft' }, '存草稿（暂存离开）'),
+                h('option', { value: 'publish' }, '直接发布'),
+              ),
+            ),
+            h('div', { className: 'sw-form-actions' },
+              h('button', {
+                className: 'sw-button',
+                type: 'button',
+                disabled: compose.busy,
+                onClick: () => { void submitCompose() },
+              }, compose.busy ? '提交中…' : (compose.mode === 'publish' ? '确认发布' : '保存草稿')),
+              compose.message === null ? null : h('span', { className: 'sw-ok' }, compose.message),
+              compose.error === null ? null : h('span', { className: 'sw-error-inline' }, compose.error),
+            ),
+          ),
+        ) : null,
+
         h('footer', { className: 'sw-footer' },
           h('span', null, `数据更新于 ${formatDateTime(data?.generatedAt)}`),
-          h('span', null, '播放量、粉丝数与发布能力暂未接入（P1）'),
+          h('span', null, 'CLI 提供作品与互动；播放/吸粉来自创作中心网页；发布为 P1'),
         ),
       )
     }
@@ -321,7 +467,7 @@ const CSS = `
 .sw-pill-ok { color: var(--dsw-alias-state-success-primary); }
 .sw-pill-warn { color: var(--dsw-alias-state-warn-primary); }
 .sw-pill-muted { color: var(--dsw-alias-state-idle-primary); }
-.sw-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.sw-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
 .sw-stat { background: var(--dsw-alias-bg-layer-2); border-radius: 8px; padding: 8px 10px; }
 .sw-stat-label { color: var(--dsw-alias-label-secondary); font-size: 11px; margin-bottom: 2px; }
 .sw-stat-value { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -343,6 +489,14 @@ const CSS = `
 .sw-empty, .sw-empty-inline { color: var(--dsw-alias-label-secondary); padding: 16px 0; }
 .sw-empty-inline { padding: 8px 0; }
 .sw-error { border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; }
+.sw-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.sw-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.sw-input { box-sizing: border-box; width: 100%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); padding: 6px 8px; font-size: 13px; font-family: inherit; }
+.sw-input:focus { outline: 1px solid var(--dsw-alias-brand-primary); }
+.sw-textarea { resize: vertical; min-height: 64px; }
+.sw-form-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sw-ok { color: var(--dsw-alias-state-success-primary); font-size: 12px; }
+.sw-error-inline { color: var(--dsw-alias-state-error-primary); font-size: 12px; }
 .sw-footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--dsw-alias-label-secondary); font-size: 11px; margin-top: 8px; }
 .sw-platforms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .sw-platform-card { text-align: left; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: 10px; padding: 14px; cursor: pointer; color: inherit; display: flex; flex-direction: column; gap: 6px; min-height: 116px; }

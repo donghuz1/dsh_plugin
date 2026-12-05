@@ -31,6 +31,8 @@ test('Host 半区是函数插件且注册路由与工具', async () => {
   assert.ok(index.includes('/dashboard'))
   assert.ok(index.includes('/sync'))
   assert.ok(index.includes('social_workbench_report'))
+  assert.ok(index.includes('/douyin/web-sync'))
+  assert.ok(index.includes('/douyin/image-note'))
   assert.ok(!index.includes('export default'))
 })
 
@@ -46,6 +48,8 @@ test('client.js 是生成物且带齐运行时字符串', async () => {
   assert.ok(client.includes("const API = 'api/social-workbench'"))
   assert.ok(client.includes('/dashboard'))
   assert.ok(client.includes('/sync'))
+  assert.ok(client.includes('/douyin/web-sync'))
+  assert.ok(client.includes('/douyin/image-note'))
   assert.ok(client.includes('选择一个平台进入'))
   assert.ok(client.includes('小红书'))
   assert.ok(client.includes('DouyinDashboard'))

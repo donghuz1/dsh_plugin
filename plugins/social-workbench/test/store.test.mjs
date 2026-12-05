@@ -56,6 +56,32 @@ test('快照库：账号与作品 upsert 幂等，日汇总不重复累加', asy
   assert.deepEqual(dashboard.days[0].stats, { digg: 14, comment: 4, share: 2, collect: 7 })
 })
 
+test('网页指标：作品与日汇总进入 dashboard.web', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'social-workbench-'))
+  const store = openStore(join(dir, 'test.sqlite'))
+  t.after(async () => {
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const works = [
+    { workKey: 'k1', title: '作品一', publishedAt: '2026-09-04T23:47:00+08:00', plays: 100, likes: 5, comments: 1, shares: 0, collects: 2, scrapeRate: '50%', followerGain: 1, rawMetrics: {} },
+    { workKey: 'k2', title: '作品二', publishedAt: '2026-09-02T00:08:00+08:00', plays: 20, likes: 1, comments: 0, shares: 0, collects: 0, scrapeRate: '', followerGain: 0, rawMetrics: {} },
+  ]
+  store.upsertWebWorks('douyin', works)
+  store.recordWebDaily('douyin', { works: 2, plays: 120, likes: 6, comments: 1, shares: 0, collects: 2, followerGain: 1 })
+  // 再写一次：作品不应重复，日汇总覆盖。
+  store.upsertWebWorks('douyin', works)
+  store.recordWebDaily('douyin', { works: 2, plays: 120, likes: 6, comments: 1, shares: 0, collects: 2, followerGain: 1 })
+
+  const dashboard = buildDashboard(store)
+  assert.equal(dashboard.web.totals.plays, 120)
+  assert.equal(dashboard.web.totals.followerGain, 1)
+  assert.equal(dashboard.web.works.length, 2)
+  assert.equal(dashboard.web.works[0].title, '作品一')
+  assert.equal(dashboard.web.days.length, 1)
+  assert.equal(dashboard.web.days[0].stats.plays, 120)
+})
+
 test('同步记录：start/finish 可读回', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'social-workbench-'))
   const store = openStore(join(dir, 'test.sqlite'))

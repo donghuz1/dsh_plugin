@@ -12,6 +12,9 @@ export function buildDashboard(store, platform = 'douyin') {
   const days = store.readDays(platform, 14)
   const lastRun = store.lastRun(platform)
   const itemIdCount = Number(store.getMeta('douyin.item_id_count', posts.length))
+  const webTotals = store.readWebTotals(platform)
+  const webWorks = store.readWebWorks(platform, 30)
+  const webDays = store.readWebDays(platform, 14)
   return {
     generatedAt: new Date().toISOString(),
     platform,
@@ -27,6 +30,7 @@ export function buildDashboard(store, platform = 'douyin') {
     },
     days,
     posts,
+    web: { totals: webTotals, works: webWorks, days: webDays },
     lastRun,
   }
 }
@@ -49,6 +53,9 @@ export function formatReport(dashboard) {
     ? '同步状态：从未同步'
     : `同步状态：${run.status}，${run.postCount} 条作品，完成于 ${run.finishedAt ?? '进行中'}`)
   lines.push(`作品：${dashboard.works.detailed} 条有详情${dashboard.works.unavailable > 0 ? `（另有 ${dashboard.works.unavailable} 条只返回 ID，无详情）` : ''}；点赞 ${dashboard.totals.digg}，评论 ${dashboard.totals.comment}，分享 ${dashboard.totals.share}，收藏 ${dashboard.totals.collect}`)
+  if (dashboard.web?.totals !== undefined) {
+    lines.push(`网页数据：播放 ${dashboard.web.totals.plays}，吸粉 ${dashboard.web.totals.followerGain}，覆盖 ${dashboard.web.totals.works} 条作品`)
+  }
   if (dashboard.posts.length > 0) {
     lines.push('最近作品：')
     for (const post of dashboard.posts.slice(0, 5)) {

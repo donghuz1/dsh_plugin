@@ -38,6 +38,8 @@ for (const marker of [
   "const API = 'api/social-workbench'",
   '/dashboard',
   '/sync',
+  '/douyin/web-sync',
+  '/douyin/image-note',
   '社交工作台',
   '选择一个平台进入',
   '小红书',

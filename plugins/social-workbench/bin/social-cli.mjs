@@ -10,6 +10,8 @@
 import { databaseFile } from '../lib/config.mjs'
 import { buildDashboard } from '../lib/dashboard.mjs'
 import { getAuthStatus } from '../lib/douyin.mjs'
+import { collectCreatorWorks } from '../lib/douyin-web.mjs'
+import { resolveProfileId } from '../lib/ego.mjs'
 import { openStore } from '../lib/store.mjs'
 import { syncDouyin } from '../lib/sync.mjs'
 
@@ -30,10 +32,16 @@ try {
     const result = await syncDouyin(store)
     console.log(JSON.stringify(result, null, 2))
     if (!result.ok) process.exitCode = 2
+  } else if (command === 'web-sync') {
+    const profileId = await resolveProfileId(process.env.SOCIAL_WORKBENCH_EGO_PROFILE ?? 'dsh-social')
+    const result = await collectCreatorWorks({ profileId })
+    store.upsertWebWorks('douyin', result.works)
+    const date = store.recordWebDaily('douyin', result.totals)
+    console.log(JSON.stringify({ ok: true, date, works: result.works.length, totals: result.totals }, null, 2))
   } else if (command === 'dashboard') {
     console.log(JSON.stringify(buildDashboard(store), null, 2))
   } else {
-    console.error('usage: social-cli <status|sync|dashboard>')
+    console.error('usage: social-cli <status|sync|web-sync|dashboard>')
     process.exitCode = 64
   }
 } catch (error) {

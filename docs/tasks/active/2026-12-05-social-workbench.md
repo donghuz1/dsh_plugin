@@ -112,7 +112,10 @@
 - 已完成：ego 脚本封装（`lib/ego.mjs`）、`bin/ego-doctor.mjs`、profile 列表解析与单测。
 - 已完成：专用 ego profile `dsh-social`（Profile 4）已登录抖音创作中心。
 - 已完成：图文草稿链路（`lib/douyin-web.mjs` + `bin/douyin-draft.mjs`）真机跑通；草稿以「上次未发布的图文」出现在发布页，`dsh-social` 上已留一条测试草稿（标题「DSH 工作台测试草稿」）。
-- 待办：把草稿/发布接进 Host 路由与工作台 UI；创作中心播放量/粉丝数补位；发布二次确认与首跑仅自己可见策略。
+- 已完成：创作中心网页指标采集（18 条作品，播放 1793 / 赞 75 / 评 2 / 藏 3 / 吸粉 0），存入 `web_works` + `web_daily`，看板新增播放/吸粉卡片与网页作品表。
+- 已完成：Host 路由 `/api/social-workbench/douyin/web-sync` 与 `/douyin/image-note`；工作台「同步网页」按钮与「发布图文」表单；发布有二次确认、默认草稿。
+- 待验证：Host 代码需重启应用加载新路由；重启后需实测面板「同步网页」与「发布图文」。
+- 待办：发布后自动回读作品/指标；草稿列表与清理；首跑仅自己可见策略固化。
 
 ## 待确认
 

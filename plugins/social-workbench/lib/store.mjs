@@ -47,6 +47,35 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS web_works (
+  platform TEXT NOT NULL,
+  work_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  published_at TEXT NOT NULL,
+  plays INTEGER NOT NULL DEFAULT 0,
+  likes INTEGER NOT NULL DEFAULT 0,
+  comments INTEGER NOT NULL DEFAULT 0,
+  shares INTEGER NOT NULL DEFAULT 0,
+  collects INTEGER NOT NULL DEFAULT 0,
+  scrape_rate TEXT,
+  follower_gain INTEGER NOT NULL DEFAULT 0,
+  raw_json TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (platform, work_key)
+);
+CREATE TABLE IF NOT EXISTS web_daily (
+  platform TEXT NOT NULL,
+  date TEXT NOT NULL,
+  works_count INTEGER NOT NULL DEFAULT 0,
+  plays INTEGER NOT NULL DEFAULT 0,
+  likes INTEGER NOT NULL DEFAULT 0,
+  comments INTEGER NOT NULL DEFAULT 0,
+  shares INTEGER NOT NULL DEFAULT 0,
+  collects INTEGER NOT NULL DEFAULT 0,
+  follower_gain INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (platform, date)
+);
 CREATE TABLE IF NOT EXISTS sync_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   platform TEXT NOT NULL,
@@ -259,6 +288,136 @@ export function openStore(file) {
           collect: Number(row.collect),
         },
       }))
+    },
+    upsertWebWorks(platform, works) {
+      const now = new Date().toISOString()
+      const insert = db.prepare(`
+        INSERT INTO web_works (platform, work_key, title, published_at, plays, likes, comments, shares, collects, scrape_rate, follower_gain, raw_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        db.prepare('DELETE FROM web_works WHERE platform = ?').run(platform)
+        for (const work of works) {
+          insert.run(
+            platform,
+            work.workKey,
+            work.title,
+            work.publishedAt,
+            work.plays,
+            work.likes,
+            work.comments,
+            work.shares,
+            work.collects,
+            work.scrapeRate ?? '',
+            work.followerGain,
+            JSON.stringify(work.rawMetrics ?? {}),
+            now,
+          )
+        }
+        db.exec('COMMIT')
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+      return works.length
+    },
+    recordWebDaily(platform, totals) {
+      const date = today()
+      db.prepare(`
+        INSERT INTO web_daily (platform, date, works_count, plays, likes, comments, shares, collects, follower_gain, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(platform, date) DO UPDATE SET
+          works_count = excluded.works_count,
+          plays = excluded.plays,
+          likes = excluded.likes,
+          comments = excluded.comments,
+          shares = excluded.shares,
+          collects = excluded.collects,
+          follower_gain = excluded.follower_gain,
+          updated_at = excluded.updated_at
+      `).run(
+        platform,
+        date,
+        Number(totals.works ?? 0),
+        Number(totals.plays ?? 0),
+        Number(totals.likes ?? 0),
+        Number(totals.comments ?? 0),
+        Number(totals.shares ?? 0),
+        Number(totals.collects ?? 0),
+        Number(totals.followerGain ?? 0),
+        new Date().toISOString(),
+      )
+      return date
+    },
+    readWebWorks(platform, limit = 30) {
+      return db.prepare(`
+        SELECT platform, work_key, title, published_at, plays, likes, comments, shares, collects, scrape_rate, follower_gain, updated_at
+        FROM web_works WHERE platform = ? ORDER BY plays DESC LIMIT ?
+      `).all(platform, limit).map(row => ({
+        workKey: row.work_key,
+        title: row.title,
+        publishedAt: row.published_at,
+        plays: Number(row.plays),
+        likes: Number(row.likes),
+        comments: Number(row.comments),
+        shares: Number(row.shares),
+        collects: Number(row.collects),
+        scrapeRate: row.scrape_rate,
+        followerGain: Number(row.follower_gain),
+        updatedAt: row.updated_at,
+      }))
+    },
+    readWebDays(platform, limit = 14) {
+      return db.prepare(`
+        SELECT platform, date, works_count, plays, likes, comments, shares, collects, follower_gain, updated_at
+        FROM web_daily WHERE platform = ? ORDER BY date DESC LIMIT ?
+      `).all(platform, limit).reverse().map(row => ({
+        date: row.date,
+        worksCount: Number(row.works_count),
+        stats: {
+          plays: Number(row.plays),
+          likes: Number(row.likes),
+          comments: Number(row.comments),
+          shares: Number(row.shares),
+          collects: Number(row.collects),
+          followerGain: Number(row.follower_gain),
+        },
+      }))
+    },
+    readWebTotals(platform) {
+      const row = db.prepare(`
+        SELECT works_count, plays, likes, comments, shares, collects, follower_gain, updated_at
+        FROM web_daily WHERE platform = ? ORDER BY date DESC LIMIT 1
+      `).get(platform)
+      if (row !== undefined) {
+        return {
+          works: Number(row.works_count),
+          plays: Number(row.plays),
+          likes: Number(row.likes),
+          comments: Number(row.comments),
+          shares: Number(row.shares),
+          collects: Number(row.collects),
+          followerGain: Number(row.follower_gain),
+          updatedAt: row.updated_at,
+        }
+      }
+      const aggregate = db.prepare(`
+        SELECT COUNT(*) AS works, COALESCE(SUM(plays),0) AS plays, COALESCE(SUM(likes),0) AS likes,
+               COALESCE(SUM(comments),0) AS comments, COALESCE(SUM(shares),0) AS shares,
+               COALESCE(SUM(collects),0) AS collects, COALESCE(SUM(follower_gain),0) AS follower_gain
+        FROM web_works WHERE platform = ?
+      `).get(platform)
+      return {
+        works: Number(aggregate.works ?? 0),
+        plays: Number(aggregate.plays ?? 0),
+        likes: Number(aggregate.likes ?? 0),
+        comments: Number(aggregate.comments ?? 0),
+        shares: Number(aggregate.shares ?? 0),
+        collects: Number(aggregate.collects ?? 0),
+        followerGain: Number(aggregate.follower_gain ?? 0),
+        updatedAt: null,
+      }
     },
   }
 

@@ -6,6 +6,8 @@
 
 import { databaseFile, ensureDataDir } from './lib/config.mjs'
 import { buildDashboard, formatReport } from './lib/dashboard.mjs'
+import { collectCreatorWorks, publishImageNote } from './lib/douyin-web.mjs'
+import { resolveProfileId } from './lib/ego.mjs'
 import { openStore } from './lib/store.mjs'
 import { ensureFresh, syncDouyin } from './lib/sync.mjs'
 
@@ -13,6 +15,8 @@ export const name = 'social-workbench'
 export const inject = ['tools', 'connection']
 
 const API = '/api/social-workbench'
+
+const egoProfileName = () => process.env.SOCIAL_WORKBENCH_EGO_PROFILE ?? 'dsh-social'
 
 export function apply(ctx) {
   ensureDataDir()
@@ -50,6 +54,31 @@ export function apply(ctx) {
     } catch (error) {
       ctx.logger?.warn?.('social-workbench: sync failed', error)
       return json({ ok: false, error: messageOf(error) }, 500)
+    }
+  })
+
+  route(`${API}/douyin/web-sync`, ['POST'], async () => {
+    try {
+      const profileId = await resolveProfileId(egoProfileName())
+      const result = await collectCreatorWorks({ profileId })
+      store.upsertWebWorks('douyin', result.works)
+      const date = store.recordWebDaily('douyin', result.totals)
+      return json({ ok: true, date, works: result.works.length, totals: result.totals })
+    } catch (error) {
+      ctx.logger?.warn?.('social-workbench: web sync failed', error)
+      return json({ ok: false, error: messageOf(error) }, 500)
+    }
+  })
+
+  route(`${API}/douyin/image-note`, ['POST'], async request => {
+    try {
+      const body = await request.json()
+      const profileId = await resolveProfileId(egoProfileName())
+      const result = await publishImageNote(body, { profileId })
+      return json(result, result.ok === true ? 200 : 400)
+    } catch (error) {
+      ctx.logger?.warn?.('social-workbench: image note failed', error)
+      return json({ ok: false, error: messageOf(error) }, 400)
     }
   })
 

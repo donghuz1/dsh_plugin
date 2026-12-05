@@ -4,7 +4,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { validateImageNote } from '../lib/douyin-web.mjs'
+import {
+  normalizeWebWork,
+  parseChineseNumber,
+  parsePublishText,
+  validateImageNote,
+} from '../lib/douyin-web.mjs'
 
 async function withImages(t) {
   const dir = await mkdtemp(join(tmpdir(), 'douyin-web-'))
@@ -38,4 +43,27 @@ test('validateImageNote 校验数量/标题/话题与可见性', async t => {
 test('validateImageNote 检查图片文件存在', () => {
   const result = validateImageNote({ images: ['/definitely/missing-a.png', '/definitely/missing-b.png'], title: 't' })
   assert.equal(result.errors.some(error => error.includes('图片不存在')), true)
+})
+
+test('parseChineseNumber 处理万/亿与百分比文本', () => {
+  assert.equal(parseChineseNumber('28'), 28)
+  assert.equal(parseChineseNumber('1.2万'), 12000)
+  assert.equal(parseChineseNumber('0.5亿'), 50000000)
+  assert.equal(parseChineseNumber('55.17%'), 55)
+  assert.equal(parseChineseNumber(''), 0)
+})
+
+test('parsePublishText 与 normalizeWebWork', () => {
+  assert.equal(parsePublishText('2026年09月04日 23:47'), '2026-09-04T23:47:00+08:00')
+  assert.equal(parsePublishText('bad'), null)
+  const work = normalizeWebWork({
+    title: '作品一',
+    publishText: '2026年09月04日 23:47',
+    metrics: { 播放: '28', 点赞: '2', 评论: '0', 分享: '0', 收藏: '0', 划走率: '55.17%', 吸粉量: '1' },
+  })
+  assert.equal(work.workKey, '2026-09-04T23:47:00+08:00|作品一')
+  assert.equal(work.plays, 28)
+  assert.equal(work.scrapeRate, '55.17%')
+  assert.equal(work.followerGain, 1)
+  assert.equal(normalizeWebWork({ title: '', publishText: 'bad', metrics: {} }), null)
 })

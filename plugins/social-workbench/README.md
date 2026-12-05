@@ -22,6 +22,18 @@ node bin/social-cli.mjs dashboard   # 打印看板 JSON
 
 - Agent 工具：`social_workbench_report`，返回当前账号与作品汇总。
 
+## P1 网页数据与发布
+
+面板里的「同步网页」会读取创作中心内容管理页的作品指标（播放/点赞/评论/分享/收藏/划走率/吸粉），存入本地快照。
+
+CLI：
+
+```bash
+node bin/douyin-web-sync.mjs --profile dsh-social
+```
+
+面板里的「发布图文」表单支持图片路径、标题、描述、话题、可见性，动作可选「存草稿」或「直接发布」；发布前有二次确认，建议先用「仅自己可见」验证。
+
 ## P1 图文草稿
 
 ```bash
