@@ -112,6 +112,7 @@ window.__ModuleLoader__.load({
       const [binding, setBinding] = React.useState(false)
       const [bindError, setBindError] = React.useState(null)
       const [bindMessage, setBindMessage] = React.useState(null)
+      const [accountError, setAccountError] = React.useState(null)
       const [compose, setCompose] = React.useState({
         files: [],
         images: '',
@@ -152,11 +153,12 @@ window.__ModuleLoader__.load({
           const result = await response.json().catch(() => null)
           if (!response.ok || result?.ok !== true) throw new Error(result?.error ?? `账号读取失败（HTTP ${response.status}）`)
           setAccounts(result.accounts)
+          setAccountError(null)
           setAccountId(current => result.accounts.some(account => account.accountId === current)
             ? current
             : (result.accounts[0]?.accountId ?? ''))
         } catch (error) {
-          setState(current => ({ ...current, status: 'error', error: error instanceof Error ? error.message : String(error) }))
+          setAccountError(error instanceof Error ? error.message : String(error))
         } finally {
           setAccountsLoaded(true)
         }
@@ -385,11 +387,11 @@ window.__ModuleLoader__.load({
                 value: account.accountId,
               }, account.nickname || account.shortId || account.accountId.slice(0, 8)))),
             ),
-            h('button', {
+            accounts.length === 0 ? null : h('button', {
               className: 'sw-button sw-button-ghost',
               type: 'button',
               onClick: () => setView('accounts'),
-            }, accounts.length === 0 ? '绑定账号' : '账号'),
+            }, '账号'),
             h('button', {
               className: 'sw-button sw-button-ghost',
               type: 'button',
@@ -527,6 +529,7 @@ window.__ModuleLoader__.load({
             h('li', null, '回到这里选择该 profile，点「检测并绑定」。'),
             h('li', null, '绑定后可在「账号」页签继续添加更多抖音账号。'),
           ),
+          accountError === null ? null : h('div', { className: 'sw-error' }, `账号接口读取失败：${accountError}（如果刚更新插件，请完全退出并重启 DSH 再试）`),
           renderBindForm(),
         ) : null,
 
@@ -740,7 +743,7 @@ const CSS = `
 .sw-error { border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; }
 .sw-onboarding-only, .sw-accounts-only { display: none; }
 .sw-onboarding-mode .sw-onboarding-only { display: block; }
-.sw-onboarding-mode .sw-dashboard-only, .sw-onboarding-mode .sw-tabs, .sw-onboarding-mode .sw-compose-only { display: none; }
+.sw-onboarding-mode .sw-dashboard-only, .sw-onboarding-mode .sw-tabs, .sw-onboarding-mode .sw-compose-only, .sw-onboarding-mode .sw-accounts-only { display: none; }
 .sw-accounts-mode .sw-accounts-only { display: block; }
 .sw-accounts-mode .sw-dashboard-only, .sw-accounts-mode .sw-compose-only { display: none; }
 .sw-steps { margin: 8px 0 14px; padding-left: 20px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.8; }
