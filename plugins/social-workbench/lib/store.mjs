@@ -63,6 +63,37 @@ CREATE TABLE IF NOT EXISTS web_works (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (platform, work_key)
 );
+CREATE TABLE IF NOT EXISTS web_works_account (
+  platform TEXT NOT NULL,
+  account TEXT NOT NULL,
+  work_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  published_at TEXT NOT NULL,
+  plays INTEGER NOT NULL DEFAULT 0,
+  likes INTEGER NOT NULL DEFAULT 0,
+  comments INTEGER NOT NULL DEFAULT 0,
+  shares INTEGER NOT NULL DEFAULT 0,
+  collects INTEGER NOT NULL DEFAULT 0,
+  scrape_rate TEXT,
+  follower_gain INTEGER NOT NULL DEFAULT 0,
+  raw_json TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (platform, account, work_key)
+);
+CREATE TABLE IF NOT EXISTS web_daily_account (
+  platform TEXT NOT NULL,
+  account TEXT NOT NULL,
+  date TEXT NOT NULL,
+  works_count INTEGER NOT NULL DEFAULT 0,
+  plays INTEGER NOT NULL DEFAULT 0,
+  likes INTEGER NOT NULL DEFAULT 0,
+  comments INTEGER NOT NULL DEFAULT 0,
+  shares INTEGER NOT NULL DEFAULT 0,
+  collects INTEGER NOT NULL DEFAULT 0,
+  follower_gain INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (platform, account, date)
+);
 CREATE TABLE IF NOT EXISTS web_daily (
   platform TEXT NOT NULL,
   date TEXT NOT NULL,
@@ -94,6 +125,7 @@ CREATE TABLE IF NOT EXISTS sync_runs (
 export function openStore(file) {
   const db = new DatabaseSync(file)
   db.exec(SCHEMA)
+  migrateWebAccountTables(db)
 
   const store = {
     db,
@@ -289,18 +321,19 @@ export function openStore(file) {
         },
       }))
     },
-    upsertWebWorks(platform, works) {
+    upsertWebWorks(platform, works, account = 'dsh-social') {
       const now = new Date().toISOString()
       const insert = db.prepare(`
-        INSERT INTO web_works (platform, work_key, title, published_at, plays, likes, comments, shares, collects, scrape_rate, follower_gain, raw_json, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO web_works_account (platform, account, work_key, title, published_at, plays, likes, comments, shares, collects, scrape_rate, follower_gain, raw_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       db.exec('BEGIN IMMEDIATE')
       try {
-        db.prepare('DELETE FROM web_works WHERE platform = ?').run(platform)
+        db.prepare('DELETE FROM web_works_account WHERE platform = ? AND account = ?').run(platform, account)
         for (const work of works) {
           insert.run(
             platform,
+            account,
             work.workKey,
             work.title,
             work.publishedAt,
@@ -322,12 +355,12 @@ export function openStore(file) {
       }
       return works.length
     },
-    recordWebDaily(platform, totals) {
+    recordWebDaily(platform, totals, account = 'dsh-social') {
       const date = today()
       db.prepare(`
-        INSERT INTO web_daily (platform, date, works_count, plays, likes, comments, shares, collects, follower_gain, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(platform, date) DO UPDATE SET
+        INSERT INTO web_daily_account (platform, account, date, works_count, plays, likes, comments, shares, collects, follower_gain, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(platform, account, date) DO UPDATE SET
           works_count = excluded.works_count,
           plays = excluded.plays,
           likes = excluded.likes,
@@ -338,6 +371,7 @@ export function openStore(file) {
           updated_at = excluded.updated_at
       `).run(
         platform,
+        account,
         date,
         Number(totals.works ?? 0),
         Number(totals.plays ?? 0),
@@ -350,11 +384,11 @@ export function openStore(file) {
       )
       return date
     },
-    readWebWorks(platform, limit = 30) {
+    readWebWorks(platform, account = 'dsh-social', limit = 30) {
       return db.prepare(`
         SELECT platform, work_key, title, published_at, plays, likes, comments, shares, collects, scrape_rate, follower_gain, updated_at
-        FROM web_works WHERE platform = ? ORDER BY plays DESC LIMIT ?
-      `).all(platform, limit).map(row => ({
+        FROM web_works_account WHERE platform = ? AND account = ? ORDER BY plays DESC LIMIT ?
+      `).all(platform, account, limit).map(row => ({
         workKey: row.work_key,
         title: row.title,
         publishedAt: row.published_at,
@@ -368,11 +402,11 @@ export function openStore(file) {
         updatedAt: row.updated_at,
       }))
     },
-    readWebDays(platform, limit = 14) {
+    readWebDays(platform, account = 'dsh-social', limit = 14) {
       return db.prepare(`
         SELECT platform, date, works_count, plays, likes, comments, shares, collects, follower_gain, updated_at
-        FROM web_daily WHERE platform = ? ORDER BY date DESC LIMIT ?
-      `).all(platform, limit).reverse().map(row => ({
+        FROM web_daily_account WHERE platform = ? AND account = ? ORDER BY date DESC LIMIT ?
+      `).all(platform, account, limit).reverse().map(row => ({
         date: row.date,
         worksCount: Number(row.works_count),
         stats: {
@@ -385,11 +419,11 @@ export function openStore(file) {
         },
       }))
     },
-    readWebTotals(platform) {
+    readWebTotals(platform, account = 'dsh-social') {
       const row = db.prepare(`
         SELECT works_count, plays, likes, comments, shares, collects, follower_gain, updated_at
-        FROM web_daily WHERE platform = ? ORDER BY date DESC LIMIT 1
-      `).get(platform)
+        FROM web_daily_account WHERE platform = ? AND account = ? ORDER BY date DESC LIMIT 1
+      `).get(platform, account)
       if (row !== undefined) {
         return {
           works: Number(row.works_count),
@@ -406,8 +440,8 @@ export function openStore(file) {
         SELECT COUNT(*) AS works, COALESCE(SUM(plays),0) AS plays, COALESCE(SUM(likes),0) AS likes,
                COALESCE(SUM(comments),0) AS comments, COALESCE(SUM(shares),0) AS shares,
                COALESCE(SUM(collects),0) AS collects, COALESCE(SUM(follower_gain),0) AS follower_gain
-        FROM web_works WHERE platform = ?
-      `).get(platform)
+        FROM web_works_account WHERE platform = ? AND account = ?
+      `).get(platform, account)
       return {
         works: Number(aggregate.works ?? 0),
         plays: Number(aggregate.plays ?? 0),
@@ -422,6 +456,21 @@ export function openStore(file) {
   }
 
   return store
+}
+
+function migrateWebAccountTables(db) {
+  const current = Number(db.prepare('SELECT COUNT(*) AS c FROM web_works_account').get().c ?? 0)
+  if (current > 0) return
+  const legacy = Number(db.prepare('SELECT COUNT(*) AS c FROM web_works').get().c ?? 0)
+  if (legacy === 0) return
+  db.exec(`
+    INSERT INTO web_works_account (platform, account, work_key, title, published_at, plays, likes, comments, shares, collects, scrape_rate, follower_gain, raw_json, updated_at)
+    SELECT platform, 'dsh-social', work_key, title, published_at, plays, likes, comments, shares, collects, scrape_rate, follower_gain, raw_json, updated_at FROM web_works
+  `)
+  db.exec(`
+    INSERT INTO web_daily_account (platform, account, date, works_count, plays, likes, comments, shares, collects, follower_gain, updated_at)
+    SELECT platform, 'dsh-social', date, works_count, plays, likes, comments, shares, collects, follower_gain, updated_at FROM web_daily
+  `)
 }
 
 function safeScopes(value) {

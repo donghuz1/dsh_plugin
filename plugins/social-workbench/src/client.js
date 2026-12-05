@@ -99,6 +99,10 @@ window.__ModuleLoader__.load({
       const [syncing, setSyncing] = React.useState(false)
       const [webSyncing, setWebSyncing] = React.useState(false)
       const [view, setView] = React.useState('dashboard')
+      const [account, setAccount] = React.useState(() => {
+        try { return localStorage.getItem('dsh.social.account') ?? 'dsh-social' } catch { return 'dsh-social' }
+      })
+      const [profiles, setProfiles] = React.useState([])
       const [compose, setCompose] = React.useState({
         files: [],
         images: '',
@@ -107,8 +111,6 @@ window.__ModuleLoader__.load({
         topics: '',
         visibility: 'private',
         mode: 'draft',
-        profile: 'dsh-social',
-        profiles: [],
         busy: false,
         message: null,
         error: null,
@@ -127,26 +129,28 @@ window.__ModuleLoader__.load({
           .then(response => (response.ok ? response.json() : null))
           .then(result => {
             if (result?.ok !== true || !Array.isArray(result.profiles)) return
-            setCompose(current => {
-              const preferred = current.profiles.some(profile => profile.name === current.profile)
-                ? current.profile
-                : (result.profiles.find(profile => profile.name === 'dsh-social')?.name ?? result.profiles[0]?.name ?? 'dsh-social')
-              return { ...current, profiles: result.profiles, profile: preferred }
-            })
+            setProfiles(result.profiles)
+            setAccount(current => result.profiles.some(profile => profile.name === current)
+              ? current
+              : (result.profiles.find(profile => profile.name === 'dsh-social')?.name ?? result.profiles[0]?.name ?? current))
           })
           .catch(() => {})
       }, [])
 
+      React.useEffect(() => {
+        try { localStorage.setItem('dsh.social.account', account) } catch {}
+      }, [account])
+
       const load = React.useCallback(async () => {
         try {
-          const response = await fetch(`${API}/dashboard`, { headers: { accept: 'application/json' } })
+          const response = await fetch(`${API}/dashboard?account=${encodeURIComponent(account)}`, { headers: { accept: 'application/json' } })
           if (!response.ok) throw new Error(`读取失败（HTTP ${response.status}）`)
           const data = await response.json()
           if (alive.current) setState({ status: 'ready', data, error: null })
         } catch (error) {
           if (alive.current) setState({ status: 'error', data: null, error: error instanceof Error ? error.message : String(error) })
         }
-      }, [])
+      }, [account])
 
       React.useEffect(() => {
         void load()
@@ -172,7 +176,7 @@ window.__ModuleLoader__.load({
       const syncWeb = React.useCallback(async () => {
         setWebSyncing(true)
         try {
-          const response = await fetch(`${API}/douyin/web-sync`, { method: 'POST', headers: { accept: 'application/json' } })
+          const response = await fetch(`${API}/douyin/web-sync?account=${encodeURIComponent(account)}`, { method: 'POST', headers: { accept: 'application/json' } })
           const result = await response.json().catch(() => null)
           if (!response.ok) throw new Error(result?.error ?? `网页同步失败（HTTP ${response.status}）`)
           await load()
@@ -226,7 +230,7 @@ window.__ModuleLoader__.load({
             form.append('topics', compose.topics)
             form.append('visibility', compose.visibility)
             form.append('mode', compose.mode)
-            form.append('profile', compose.profile)
+            form.append('profile', account)
             response = await fetch(`${API}/douyin/image-note`, { method: 'POST', body: form })
           } else {
             response = await fetch(`${API}/douyin/image-note`, {
@@ -239,7 +243,7 @@ window.__ModuleLoader__.load({
                 topics: compose.topics.split(',').map(value => value.trim()).filter(Boolean),
                 visibility: compose.visibility,
                 mode: compose.mode,
-                profile: compose.profile,
+                profile: account,
               }),
             })
           }
@@ -253,11 +257,11 @@ window.__ModuleLoader__.load({
         } catch (error) {
           setCompose(current => ({ ...current, busy: false, error: error instanceof Error ? error.message : String(error) }))
         }
-      }, [compose, load])
+      }, [compose, account, load])
 
       const data = state.data
-      const account = data?.account ?? null
-      const auth = authLabel(account)
+      const cliAccount = data?.account ?? null
+      const auth = authLabel(cliAccount)
       const totals = data?.totals ?? { posts: 0, digg: 0, comment: 0, share: 0, collect: 0 }
       const webTotals = data?.web?.totals ?? { plays: 0, followerGain: 0, works: 0 }
       const lastRun = data?.lastRun ?? null
@@ -266,9 +270,17 @@ window.__ModuleLoader__.load({
         h('header', { className: 'sw-header' },
           h('div', null,
             h('h1', { className: 'sw-title' }, '社交工作台'),
-            h('p', { className: 'sw-subtitle' }, '抖音 · 官方 CLI + 创作中心网页'),
+            h('p', { className: 'sw-subtitle' }, `抖音 · 官方 CLI + 创作中心网页 · 账号 ${account}`),
           ),
           h('div', { className: 'sw-actions' },
+            h('label', { className: 'sw-account-select' },
+              h('span', { className: 'sw-muted' }, '账号'),
+              h('select', {
+                className: 'sw-input sw-input-compact',
+                value: account,
+                onChange: event => setAccount(event.target.value),
+              }, (profiles.length > 0 ? profiles : [{ name: account }]).map(profile => h('option', { key: profile.name, value: profile.name }, profile.name))),
+            ),
             h('button', {
               className: 'sw-button sw-button-ghost',
               type: 'button',
@@ -313,9 +325,9 @@ window.__ModuleLoader__.load({
         h('section', { className: 'sw-card sw-dashboard-only' },
           h('div', { className: 'sw-account' },
             h('span', { className: `sw-pill sw-pill-${auth.tone}` }, auth.text),
-            h('span', { className: 'sw-account-id' }, account === null ? '尚未同步账号' : `账号 ${String(account.accountId).slice(0, 8)}…`),
-            account?.expiresAt ? h('span', { className: 'sw-muted' }, `授权到期 ${formatDateTime(account.expiresAt)}`) : null,
-            account === null ? null : h('span', { className: 'sw-muted' }, '数据来源：douyin-open-cli'),
+            h('span', { className: 'sw-account-id' }, cliAccount === null ? '尚未同步 CLI 账号' : `CLI 账号 ${String(cliAccount.accountId).slice(0, 8)}…`),
+            cliAccount?.expiresAt ? h('span', { className: 'sw-muted' }, `授权到期 ${formatDateTime(cliAccount.expiresAt)}`) : null,
+            cliAccount === null ? null : h('span', { className: 'sw-muted' }, 'CLI 数据来自 douyin-open-cli'),
           ),
           h('div', { className: 'sw-stats' },
             h(StatCard, {
@@ -419,17 +431,6 @@ window.__ModuleLoader__.load({
                 }, '×'),
                 h('figcaption', null, item.file.name),
               )),
-            ),
-            h('label', { className: 'sw-field' },
-              h('span', null, '账号（ego profile）'),
-              h('select', {
-                className: 'sw-input',
-                value: compose.profile,
-                onChange: updateCompose('profile'),
-              }, compose.profiles.length === 0
-                ? h('option', { value: compose.profile }, compose.profile)
-                : compose.profiles.map(profile => h('option', { key: profile.id, value: profile.name }, `${profile.name}${profile.isDefault ? '（默认）' : ''}`)),
-              ),
             ),
             h('label', { className: 'sw-field' },
               h('span', null, '标题（≤20 字）'),
@@ -556,6 +557,8 @@ const CSS = `
 .sw-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: 0.2px; }
 .sw-subtitle { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .sw-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.sw-account-select { display: flex; align-items: center; gap: 4px; }
+.sw-input-compact { width: auto; padding: 4px 6px; font-size: 12px; }
 .sw-button { border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-brand-primary); color: #fff; border-radius: 6px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
 .sw-button:disabled { opacity: 0.6; cursor: default; }
 .sw-button-ghost { background: transparent; color: var(--dsw-alias-label-primary); }

@@ -6,15 +6,15 @@ import { sumStats } from './douyin.mjs'
  * @param {ReturnType<import('./store.mjs').openStore>} store
  * @param {string} [platform]
  */
-export function buildDashboard(store, platform = 'douyin') {
+export function buildDashboard(store, platform = 'douyin', webAccount = 'dsh-social') {
   const account = store.readAccount(platform)
   const posts = store.readPosts(platform, 30)
   const days = store.readDays(platform, 14)
   const lastRun = store.lastRun(platform)
   const itemIdCount = Number(store.getMeta('douyin.item_id_count', posts.length))
-  const webTotals = store.readWebTotals(platform)
-  const webWorks = store.readWebWorks(platform, 30)
-  const webDays = store.readWebDays(platform, 14)
+  const webTotals = store.readWebTotals(platform, webAccount)
+  const webWorks = store.readWebWorks(platform, webAccount, 30)
+  const webDays = store.readWebDays(platform, webAccount, 14)
   return {
     generatedAt: new Date().toISOString(),
     platform,
@@ -30,6 +30,7 @@ export function buildDashboard(store, platform = 'douyin') {
     },
     days,
     posts,
+    webAccount,
     web: { totals: webTotals, works: webWorks, days: webDays },
     lastRun,
   }

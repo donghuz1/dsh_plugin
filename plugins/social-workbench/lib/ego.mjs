@@ -90,12 +90,17 @@ export function findProfile(profiles, wanted) {
   return profiles.find(profile => profile.id === wanted || profile.name === wanted) ?? null
 }
 
-/** 按 id 或 name 解析 profile id；找不到时抛错。 */
-export async function resolveProfileId(nameOrId, options = {}) {
+/** 按 id 或 name 解析 profile；找不到时抛错。 */
+export async function resolveEgoProfile(nameOrId, options = {}) {
   const profiles = await listEgoProfiles(options)
   const profile = findProfile(profiles, nameOrId)
   if (profile === null) throw new Error(`ego profile 不存在：${nameOrId}`)
-  return profile.id
+  return profile
+}
+
+/** 按 id 或 name 解析 profile id；找不到时抛错。 */
+export async function resolveProfileId(nameOrId, options = {}) {
+  return (await resolveEgoProfile(nameOrId, options)).id
 }
 
 /** 打开创作者的发布页并报告登录态（只读，不写任何内容）。 */

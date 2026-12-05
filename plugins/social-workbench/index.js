@@ -11,7 +11,7 @@ import path from 'node:path'
 import { dataDir, databaseFile, ensureDataDir } from './lib/config.mjs'
 import { buildDashboard, formatReport } from './lib/dashboard.mjs'
 import { collectCreatorWorks, publishImageNote } from './lib/douyin-web.mjs'
-import { listEgoProfiles, resolveProfileId } from './lib/ego.mjs'
+import { listEgoProfiles, resolveEgoProfile, resolveProfileId } from './lib/ego.mjs'
 import { openStore } from './lib/store.mjs'
 import { ensureFresh, syncDouyin } from './lib/sync.mjs'
 
@@ -42,9 +42,10 @@ export function apply(ctx) {
     headers: { 'cache-control': 'no-store' },
   })
 
-  route(`${API}/dashboard`, ['GET'], async () => {
+  route(`${API}/dashboard`, ['GET'], async request => {
     try {
-      return json(buildDashboard(store))
+      const account = new URL(request.url).searchParams.get('account') ?? egoProfileName()
+      return json(buildDashboard(store, 'douyin', account))
     } catch (error) {
       ctx.logger?.warn?.('social-workbench: dashboard failed', error)
       return json({ ok: false, error: messageOf(error) }, 500)
@@ -61,13 +62,14 @@ export function apply(ctx) {
     }
   })
 
-  route(`${API}/douyin/web-sync`, ['POST'], async () => {
+  route(`${API}/douyin/web-sync`, ['POST'], async request => {
     try {
-      const profileId = await resolveProfileId(egoProfileName())
-      const result = await collectCreatorWorks({ profileId })
-      store.upsertWebWorks('douyin', result.works)
-      const date = store.recordWebDaily('douyin', result.totals)
-      return json({ ok: true, date, works: result.works.length, totals: result.totals })
+      const requested = new URL(request.url).searchParams.get('account') ?? egoProfileName()
+      const profile = await resolveEgoProfile(requested)
+      const result = await collectCreatorWorks({ profileId: profile.id })
+      store.upsertWebWorks('douyin', result.works, profile.name)
+      const date = store.recordWebDaily('douyin', result.totals, profile.name)
+      return json({ ok: true, account: profile.name, date, works: result.works.length, totals: result.totals })
     } catch (error) {
       ctx.logger?.warn?.('social-workbench: web sync failed', error)
       return json({ ok: false, error: messageOf(error) }, 500)

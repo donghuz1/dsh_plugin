@@ -80,6 +80,15 @@ test('网页指标：作品与日汇总进入 dashboard.web', async t => {
   assert.equal(dashboard.web.works[0].title, '作品一')
   assert.equal(dashboard.web.days.length, 1)
   assert.equal(dashboard.web.days[0].stats.plays, 120)
+
+  // 账号隔离：另一个账号的数据不串进来。
+  store.upsertWebWorks('douyin', [works[0]], 'other-account')
+  store.recordWebDaily('douyin', { works: 1, plays: 999, likes: 0, comments: 0, shares: 0, collects: 0, followerGain: 0 }, 'other-account')
+  const other = buildDashboard(store, 'douyin', 'other-account')
+  assert.equal(other.web.totals.plays, 999)
+  assert.equal(other.web.works.length, 1)
+  const original = buildDashboard(store, 'douyin', 'dsh-social')
+  assert.equal(original.web.totals.plays, 120)
 })
 
 test('同步记录：start/finish 可读回', async t => {

@@ -11,7 +11,7 @@ import { databaseFile } from '../lib/config.mjs'
 import { buildDashboard } from '../lib/dashboard.mjs'
 import { getAuthStatus } from '../lib/douyin.mjs'
 import { collectCreatorWorks } from '../lib/douyin-web.mjs'
-import { resolveProfileId } from '../lib/ego.mjs'
+import { resolveEgoProfile } from '../lib/ego.mjs'
 import { openStore } from '../lib/store.mjs'
 import { syncDouyin } from '../lib/sync.mjs'
 
@@ -33,13 +33,15 @@ try {
     console.log(JSON.stringify(result, null, 2))
     if (!result.ok) process.exitCode = 2
   } else if (command === 'web-sync') {
-    const profileId = await resolveProfileId(process.env.SOCIAL_WORKBENCH_EGO_PROFILE ?? 'dsh-social')
-    const result = await collectCreatorWorks({ profileId })
-    store.upsertWebWorks('douyin', result.works)
-    const date = store.recordWebDaily('douyin', result.totals)
-    console.log(JSON.stringify({ ok: true, date, works: result.works.length, totals: result.totals }, null, 2))
+    const profile = await resolveEgoProfile(process.env.SOCIAL_WORKBENCH_EGO_PROFILE ?? 'dsh-social')
+    const result = await collectCreatorWorks({ profileId: profile.id })
+    store.upsertWebWorks('douyin', result.works, profile.name)
+    const date = store.recordWebDaily('douyin', result.totals, profile.name)
+    console.log(JSON.stringify({ ok: true, account: profile.name, date, works: result.works.length, totals: result.totals }, null, 2))
   } else if (command === 'dashboard') {
-    console.log(JSON.stringify(buildDashboard(store), null, 2))
+    const index = process.argv.indexOf('--account')
+    const account = index === -1 ? (process.env.SOCIAL_WORKBENCH_EGO_PROFILE ?? 'dsh-social') : process.argv[index + 1]
+    console.log(JSON.stringify(buildDashboard(store, 'douyin', account), null, 2))
   } else {
     console.error('usage: social-cli <status|sync|web-sync|dashboard>')
     process.exitCode = 64
