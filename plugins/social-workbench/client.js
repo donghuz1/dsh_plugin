@@ -101,21 +101,44 @@ window.__ModuleLoader__.load({
       const [state, setState] = React.useState({ status: 'loading', data: null, error: null })
       const [syncing, setSyncing] = React.useState(false)
       const [webSyncing, setWebSyncing] = React.useState(false)
-      const [composeOpen, setComposeOpen] = React.useState(false)
+      const [view, setView] = React.useState('dashboard')
       const [compose, setCompose] = React.useState({
+        files: [],
         images: '',
         title: '',
         description: '',
         topics: '',
         visibility: 'private',
         mode: 'draft',
+        profile: 'dsh-social',
+        profiles: [],
         busy: false,
         message: null,
         error: null,
       })
+      const filesRef = React.useRef([])
+      filesRef.current = compose.files
       const alive = React.useRef(true)
 
-      React.useEffect(() => () => { alive.current = false }, [])
+      React.useEffect(() => () => {
+        alive.current = false
+        for (const item of filesRef.current) URL.revokeObjectURL(item.url)
+      }, [])
+
+      React.useEffect(() => {
+        fetch(`${API}/ego-profiles`, { headers: { accept: 'application/json' } })
+          .then(response => (response.ok ? response.json() : null))
+          .then(result => {
+            if (result?.ok !== true || !Array.isArray(result.profiles)) return
+            setCompose(current => {
+              const preferred = current.profiles.some(profile => profile.name === current.profile)
+                ? current.profile
+                : (result.profiles.find(profile => profile.name === 'dsh-social')?.name ?? result.profiles[0]?.name ?? 'dsh-social')
+              return { ...current, profiles: result.profiles, profile: preferred }
+            })
+          })
+          .catch(() => {})
+      }, [])
 
       const load = React.useCallback(async () => {
         try {
@@ -168,24 +191,61 @@ window.__ModuleLoader__.load({
         setCompose(current => ({ ...current, [field]: value }))
       }, [])
 
+      const pickFiles = React.useCallback(event => {
+        const picked = [...(event.target.files ?? [])]
+        event.target.value = ''
+        if (picked.length === 0) return
+        setCompose(current => {
+          const room = Math.max(35 - current.files.length, 0)
+          const added = picked.slice(0, room).map(file => ({ file, url: URL.createObjectURL(file) }))
+          return { ...current, files: [...current.files, ...added], error: null, message: null }
+        })
+      }, [])
+
+      const removeFile = React.useCallback(index => {
+        setCompose(current => {
+          const target = current.files[index]
+          if (target !== undefined) URL.revokeObjectURL(target.url)
+          return { ...current, files: current.files.filter((_item, itemIndex) => itemIndex !== index) }
+        })
+      }, [])
+
       const submitCompose = React.useCallback(async () => {
-        const images = compose.images.split(/\r?\n/).map(value => value.trim()).filter(Boolean)
-        const payload = {
-          images,
-          title: compose.title,
-          description: compose.description,
-          topics: compose.topics.split(',').map(value => value.trim()).filter(Boolean),
-          visibility: compose.visibility,
-          mode: compose.mode,
+        const files = compose.files.map(item => item.file)
+        const pathImages = compose.images.split(/\r?\n/).map(value => value.trim()).filter(Boolean)
+        if (files.length === 0 && pathImages.length < 2) {
+          setCompose(current => ({ ...current, error: '请选择至少 2 张图片', message: null }))
+          return
         }
         if (compose.mode === 'publish' && !window.confirm('确认发布？发布后作品会进入抖音账号。建议先用「仅自己可见」验证。')) return
         setCompose(current => ({ ...current, busy: true, message: null, error: null }))
         try {
-          const response = await fetch(`${API}/douyin/image-note`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', accept: 'application/json' },
-            body: JSON.stringify(payload),
-          })
+          let response
+          if (files.length > 0) {
+            const form = new FormData()
+            for (const file of files) form.append('images', file, file.name)
+            form.append('title', compose.title)
+            form.append('description', compose.description)
+            form.append('topics', compose.topics)
+            form.append('visibility', compose.visibility)
+            form.append('mode', compose.mode)
+            form.append('profile', compose.profile)
+            response = await fetch(`${API}/douyin/image-note`, { method: 'POST', body: form })
+          } else {
+            response = await fetch(`${API}/douyin/image-note`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', accept: 'application/json' },
+              body: JSON.stringify({
+                images: pathImages,
+                title: compose.title,
+                description: compose.description,
+                topics: compose.topics.split(',').map(value => value.trim()).filter(Boolean),
+                visibility: compose.visibility,
+                mode: compose.mode,
+                profile: compose.profile,
+              }),
+            })
+          }
           const result = await response.json().catch(() => null)
           if (!response.ok || result?.ok !== true) throw new Error(result?.error ?? `提交失败（HTTP ${response.status}）`)
           const message = compose.mode === 'publish'
@@ -205,11 +265,11 @@ window.__ModuleLoader__.load({
       const webTotals = data?.web?.totals ?? { plays: 0, followerGain: 0, works: 0 }
       const lastRun = data?.lastRun ?? null
 
-      return h('div', { className: 'sw-page' },
+      return h('div', { className: `sw-page${view === 'compose' ? ' sw-compose-mode' : ''}` },
         h('header', { className: 'sw-header' },
           h('div', null,
             h('h1', { className: 'sw-title' }, '社交工作台'),
-            h('p', { className: 'sw-subtitle' }, '抖音 · 官方 CLI 只读数据'),
+            h('p', { className: 'sw-subtitle' }, '抖音 · 官方 CLI + 创作中心网页'),
           ),
           h('div', { className: 'sw-actions' },
             h('button', {
@@ -233,19 +293,27 @@ window.__ModuleLoader__.load({
             h('button', {
               className: 'sw-button sw-button-ghost',
               type: 'button',
-              onClick: () => setComposeOpen(open => !open),
-            }, composeOpen ? '收起发布' : '发布图文'),
-            h('button', {
-              className: 'sw-button sw-button-ghost',
-              type: 'button',
               onClick: () => { void load() },
             }, '刷新'),
           ),
         ),
 
-        state.status === 'error' ? h('div', { className: 'sw-error' }, state.error) : null,
+        h('div', { className: 'sw-tabs' },
+          h('button', {
+            className: `sw-tab${view === 'dashboard' ? ' sw-tab-active' : ''}`,
+            type: 'button',
+            onClick: () => setView('dashboard'),
+          }, '看板'),
+          h('button', {
+            className: `sw-tab${view === 'compose' ? ' sw-tab-active' : ''}`,
+            type: 'button',
+            onClick: () => setView('compose'),
+          }, '发布图文'),
+        ),
 
-        h('section', { className: 'sw-card' },
+        state.status === 'error' ? h('div', { className: 'sw-error sw-dashboard-only' }, state.error) : null,
+
+        h('section', { className: 'sw-card sw-dashboard-only' },
           h('div', { className: 'sw-account' },
             h('span', { className: `sw-pill sw-pill-${auth.tone}` }, auth.text),
             h('span', { className: 'sw-account-id' }, account === null ? '尚未同步账号' : `账号 ${String(account.accountId).slice(0, 8)}…`),
@@ -267,12 +335,12 @@ window.__ModuleLoader__.load({
           ),
         ),
 
-        h('section', { className: 'sw-card' },
+        h('section', { className: 'sw-card sw-dashboard-only' },
           h('h2', { className: 'sw-section-title' }, '每日互动趋势'),
           h(TrendChart, { days: data?.days ?? [] }),
         ),
 
-        (data?.web?.works?.length ?? 0) === 0 ? null : h('section', { className: 'sw-card' },
+        (data?.web?.works?.length ?? 0) === 0 ? null : h('section', { className: 'sw-card sw-dashboard-only' },
           h('h2', { className: 'sw-section-title' }, '创作中心数据（网页）'),
           h('div', { className: 'sw-table' },
             h('div', { className: 'sw-row sw-row-head' },
@@ -295,7 +363,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sw-empty-inline' }, `来自创作中心列表，共 ${formatNumber(data.web.totals.works)} 条；播放合计 ${formatNumber(data.web.totals.plays)}`),
         ),
 
-        h('section', { className: 'sw-card' },
+        h('section', { className: 'sw-card sw-dashboard-only' },
           h('h2', { className: 'sw-section-title' }, '作品'),
           state.status === 'loading' && data === null
             ? h('div', { className: 'sw-empty' }, '加载中…')
@@ -329,18 +397,48 @@ window.__ModuleLoader__.load({
               ),
         ),
 
-        composeOpen ? h('section', { className: 'sw-card sw-compose' },
+        h('section', { className: 'sw-card sw-compose-only' },
           h('h2', { className: 'sw-section-title' }, '发布图文'),
+          h('p', { className: 'sw-muted' }, '选择本机图片（可预览），填好信息后存草稿或发布；发布默认仅自己可见。'),
           h('div', { className: 'sw-form' },
+            h('label', { className: 'sw-field sw-field-wide' },
+              h('span', null, '图片（2–35 张）'),
+              h('input', {
+                className: 'sw-input',
+                type: 'file',
+                multiple: true,
+                accept: 'image/png,image/jpeg,image/webp',
+                onChange: pickFiles,
+              }),
+            ),
+            compose.files.length === 0 ? null : h('div', { className: 'sw-previews sw-field-wide' },
+              compose.files.map((item, index) => h('figure', { className: 'sw-preview', key: item.url },
+                h('img', { src: item.url, alt: item.file.name }),
+                h('button', {
+                  className: 'sw-preview-remove',
+                  type: 'button',
+                  title: '移除',
+                  onClick: () => removeFile(index),
+                }, '×'),
+                h('figcaption', null, item.file.name),
+              )),
+            ),
             h('label', { className: 'sw-field' },
-              h('span', null, '图片路径（每行一个，至少 2 张）'),
-              h('textarea', { className: 'sw-input sw-textarea', rows: 3, value: compose.images, onChange: updateCompose('images'), placeholder: '/Users/you/Pictures/a.png' }),
+              h('span', null, '账号（ego profile）'),
+              h('select', {
+                className: 'sw-input',
+                value: compose.profile,
+                onChange: updateCompose('profile'),
+              }, compose.profiles.length === 0
+                ? h('option', { value: compose.profile }, compose.profile)
+                : compose.profiles.map(profile => h('option', { key: profile.id, value: profile.name }, `${profile.name}${profile.isDefault ? '（默认）' : ''}`)),
+              ),
             ),
             h('label', { className: 'sw-field' },
               h('span', null, '标题（≤20 字）'),
               h('input', { className: 'sw-input', maxLength: 20, value: compose.title, onChange: updateCompose('title') }),
             ),
-            h('label', { className: 'sw-field' },
+            h('label', { className: 'sw-field sw-field-wide' },
               h('span', null, '描述'),
               h('textarea', { className: 'sw-input sw-textarea', rows: 3, value: compose.description, onChange: updateCompose('description') }),
             ),
@@ -363,6 +461,10 @@ window.__ModuleLoader__.load({
                 h('option', { value: 'publish' }, '直接发布'),
               ),
             ),
+            h('label', { className: 'sw-field sw-field-wide' },
+              h('span', null, '或粘贴本机绝对路径（每行一个；不选文件时使用）'),
+              h('textarea', { className: 'sw-input sw-textarea', rows: 2, value: compose.images, onChange: updateCompose('images'), placeholder: '/Users/you/Pictures/a.png' }),
+            ),
             h('div', { className: 'sw-form-actions' },
               h('button', {
                 className: 'sw-button',
@@ -374,9 +476,9 @@ window.__ModuleLoader__.load({
               compose.error === null ? null : h('span', { className: 'sw-error-inline' }, compose.error),
             ),
           ),
-        ) : null,
+        ),
 
-        h('footer', { className: 'sw-footer' },
+        h('footer', { className: 'sw-footer sw-dashboard-only' },
           h('span', null, `数据更新于 ${formatDateTime(data?.generatedAt)}`),
           h('span', null, 'CLI 提供作品与互动；播放/吸粉来自创作中心网页；发布为 P1'),
         ),
@@ -489,6 +591,18 @@ const CSS = `
 .sw-empty, .sw-empty-inline { color: var(--dsw-alias-label-secondary); padding: 16px 0; }
 .sw-empty-inline { padding: 8px 0; }
 .sw-error { border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; }
+.sw-tabs { display: flex; gap: 4px; margin: -4px 0 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.sw-tab { border: none; background: transparent; color: var(--dsw-alias-label-secondary); padding: 6px 12px; font-size: 13px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.sw-tab-active { color: var(--dsw-alias-label-primary); border-bottom-color: var(--dsw-alias-brand-primary); }
+.sw-compose-only { display: none; }
+.sw-compose-mode .sw-compose-only { display: block; }
+.sw-compose-mode .sw-dashboard-only { display: none; }
+.sw-field-wide { grid-column: 1 / -1; }
+.sw-previews { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.sw-preview { position: relative; margin: 0; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; overflow: hidden; background: var(--dsw-alias-bg-layer-2); }
+.sw-preview img { width: 100%; height: 96px; object-fit: cover; display: block; }
+.sw-preview figcaption { font-size: 10px; color: var(--dsw-alias-label-secondary); padding: 3px 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-preview-remove { position: absolute; top: 4px; right: 4px; border: none; border-radius: 50%; width: 20px; height: 20px; background: rgba(0, 0, 0, 0.6); color: #fff; cursor: pointer; line-height: 18px; }
 .sw-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .sw-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .sw-input { box-sizing: border-box; width: 100%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); padding: 6px 8px; font-size: 13px; font-family: inherit; }

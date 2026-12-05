@@ -4,10 +4,14 @@
  * 只读 P0：抖音授权状态与作品互动快照。数据存在 $DSH_HOME/social-workbench。
  */
 
-import { databaseFile, ensureDataDir } from './lib/config.mjs'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
+import { dataDir, databaseFile, ensureDataDir } from './lib/config.mjs'
 import { buildDashboard, formatReport } from './lib/dashboard.mjs'
 import { collectCreatorWorks, publishImageNote } from './lib/douyin-web.mjs'
-import { resolveProfileId } from './lib/ego.mjs'
+import { listEgoProfiles, resolveProfileId } from './lib/ego.mjs'
 import { openStore } from './lib/store.mjs'
 import { ensureFresh, syncDouyin } from './lib/sync.mjs'
 
@@ -70,11 +74,53 @@ export function apply(ctx) {
     }
   })
 
+  route(`${API}/ego-profiles`, ['GET'], async () => {
+    try {
+      const profiles = await listEgoProfiles()
+      return json({ ok: true, profiles: profiles.map(profile => ({ id: profile.id, name: profile.name, isDefault: profile.isDefault === true })) })
+    } catch (error) {
+      ctx.logger?.warn?.('social-workbench: ego profiles failed', error)
+      return json({ ok: false, error: messageOf(error) }, 500)
+    }
+  })
+
   route(`${API}/douyin/image-note`, ['POST'], async request => {
     try {
-      const body = await request.json()
-      const profileId = await resolveProfileId(egoProfileName())
-      const result = await publishImageNote(body, { profileId })
+      const contentType = request.headers.get('content-type') ?? ''
+      let result
+      if (contentType.includes('multipart/form-data')) {
+        const form = await request.formData()
+        const files = form.getAll('images').filter(file => file !== null && typeof file === 'object' && typeof file.arrayBuffer === 'function')
+        if (files.length < 2) throw new Error('图文至少需要 2 张图片')
+        if (files.length > 35) throw new Error('图文最多 35 张图片')
+        const directory = path.join(dataDir(), 'uploads', `${Date.now()}-${randomUUID()}`)
+        await fs.mkdir(directory, { recursive: true })
+        try {
+          const images = []
+          for (const [index, file] of files.entries()) {
+            const name = `${String(index + 1).padStart(2, '0')}-${safeFileName(file.name)}`
+            const target = path.join(directory, name)
+            await fs.writeFile(target, Buffer.from(await file.arrayBuffer()))
+            images.push(target)
+          }
+          const input = {
+            images,
+            title: String(form.get('title') ?? ''),
+            description: String(form.get('description') ?? ''),
+            topics: String(form.get('topics') ?? '').split(',').map(value => value.trim()).filter(Boolean),
+            visibility: String(form.get('visibility') ?? 'private'),
+            mode: String(form.get('mode') ?? 'draft'),
+          }
+          const profileId = await resolveProfileId(String(form.get('profile') ?? egoProfileName()))
+          result = await publishImageNote(input, { profileId })
+        } finally {
+          await fs.rm(directory, { recursive: true, force: true }).catch(() => {})
+        }
+      } else {
+        const body = await request.json()
+        const profileId = await resolveProfileId(body.profile ?? egoProfileName())
+        result = await publishImageNote(body, { profileId })
+      }
       return json(result, result.ok === true ? 200 : 400)
     } catch (error) {
       ctx.logger?.warn?.('social-workbench: image note failed', error)
@@ -117,6 +163,12 @@ export function apply(ctx) {
     clearTimeout(kickoff)
     clearInterval(timer)
   }, 'social-workbench: sync schedule')
+}
+
+function safeFileName(value) {
+  const name = typeof value === 'string' ? value : 'image'
+  const base = path.basename(name).replace(/[^\w.\-]+/g, '_')
+  return base === '' ? 'image' : base
 }
 
 function messageOf(error) {
