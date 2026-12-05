@@ -115,6 +115,38 @@ test('抖音账号绑定：同一 profile 只保留最新账号，网页数据�
   assert.equal(store.readDouyinAccounts().length, 0)
 })
 
+test('草稿历史：按账号保存、更新与删除', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'social-workbench-'))
+  const store = openStore(join(dir, 'test.sqlite'))
+  t.after(async () => {
+    store.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  const draft = store.upsertDraft({
+    id: 'draft-1',
+    accountId: 'acc-1',
+    title: '标题',
+    description: '描述',
+    topics: ['话题'],
+    visibility: 'private',
+    images: ['01.png', '02.png'],
+  })
+  assert.equal(draft.id, 'draft-1')
+  assert.deepEqual(draft.topics, ['话题'])
+  assert.equal(store.readDrafts('acc-1').length, 1)
+  assert.equal(store.readDrafts('acc-2').length, 0)
+
+  store.upsertDraft({ ...draft, title: '新标题', images: ['01.jpg'] })
+  const updated = store.getDraft('draft-1')
+  assert.equal(updated.title, '新标题')
+  assert.deepEqual(updated.images, ['01.jpg'])
+  assert.equal(updated.createdAt, draft.createdAt)
+
+  store.removeDraft('draft-1')
+  assert.equal(store.getDraft('draft-1'), null)
+  assert.equal(store.readDrafts('acc-1').length, 0)
+})
+
 test('同步记录：start/finish 可读回', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'social-workbench-'))
   const store = openStore(join(dir, 'test.sqlite'))

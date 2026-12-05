@@ -40,6 +40,10 @@ window.__ModuleLoader__.load({
       return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
     }
 
+    function visibilityLabel(value) {
+      return value === 'public' ? '公开' : value === 'friends' ? '好友可见' : '仅自己可见'
+    }
+
     function interactionsOf(stats) {
       return Number(stats?.digg ?? 0) + Number(stats?.comment ?? 0) + Number(stats?.share ?? 0) + Number(stats?.collect ?? 0)
     }
@@ -119,6 +123,9 @@ window.__ModuleLoader__.load({
       const [accountError, setAccountError] = React.useState(null)
       const [addingAccount, setAddingAccount] = React.useState(false)
       const [dragging, setDragging] = React.useState(false)
+      const [drafts, setDrafts] = React.useState([])
+      const [draftsLoading, setDraftsLoading] = React.useState(false)
+      const [draftError, setDraftError] = React.useState(null)
       const [compose, setCompose] = React.useState({
         files: [],
         images: '',
@@ -127,6 +134,7 @@ window.__ModuleLoader__.load({
         topics: '',
         visibility: 'private',
         mode: 'draft',
+        draftId: null,
         busy: false,
         message: null,
         error: null,
@@ -173,6 +181,30 @@ window.__ModuleLoader__.load({
       }, [])
 
       React.useEffect(() => { void refreshAccounts() }, [refreshAccounts])
+
+      const refreshDrafts = React.useCallback(async () => {
+        if (accountId === '') {
+          setDrafts([])
+          return
+        }
+        setDraftsLoading(true)
+        setDraftError(null)
+        try {
+          const response = await fetch(`${API}/drafts?account=${encodeURIComponent(accountId)}`, { headers: { accept: 'application/json' } })
+          const result = await response.json().catch(() => null)
+          if (!response.ok || result?.ok !== true) throw new Error(result?.error ?? `草稿读取失败（HTTP ${response.status}）`)
+          setDrafts(Array.isArray(result.drafts) ? result.drafts : [])
+        } catch (error) {
+          setDraftError(error instanceof Error ? error.message : String(error))
+        } finally {
+          setDraftsLoading(false)
+        }
+      }, [accountId])
+
+      React.useEffect(() => { void refreshDrafts() }, [refreshDrafts])
+      React.useEffect(() => {
+        if (view === 'drafts') void refreshDrafts()
+      }, [view, refreshDrafts])
 
       React.useEffect(() => {
         try { localStorage.setItem('dsh.social.accountId', accountId) } catch {}
@@ -276,6 +308,7 @@ window.__ModuleLoader__.load({
             form.append('visibility', compose.visibility)
             form.append('mode', compose.mode)
             form.append('account', accountId)
+            if (compose.draftId !== null) form.append('draftId', compose.draftId)
             response = await fetch(`${API}/douyin/image-note`, { method: 'POST', body: form })
           } else {
             response = await fetch(`${API}/douyin/image-note`, {
@@ -289,20 +322,25 @@ window.__ModuleLoader__.load({
                 visibility: compose.visibility,
                 mode: compose.mode,
                 account: accountId,
+                draftId: compose.draftId ?? '',
               }),
             })
           }
           const result = await response.json().catch(() => null)
           if (!response.ok || result?.ok !== true) throw new Error(result?.error ?? `提交失败（HTTP ${response.status}）`)
-          const message = compose.mode === 'publish'
+          const draft = compose.mode === 'draft' ? result.draft ?? null : null
+          const base = compose.mode === 'publish'
             ? (result.publishConfirmed ? '已发布，请到内容管理确认' : '已提交，请在浏览器里确认结果')
-            : (result.draftPrompt ? '草稿已保存：发布页会提示「上次未发布的图文」' : '已提交草稿，请到创作中心确认')
-          setCompose(current => ({ ...current, busy: false, message }))
+            : (result.draftPrompt ? '草稿已保存' : '已提交草稿，请到创作中心确认')
+          const message = draft === null ? base : `${base}，已加入草稿历史`
+          setCompose(current => ({ ...current, busy: false, draftId: draft?.id ?? current.draftId, message }))
+          if (draft !== null) await refreshDrafts()
+          else if (result.draftError !== undefined) setDraftError(result.draftError)
           await load()
         } catch (error) {
           setCompose(current => ({ ...current, busy: false, error: error instanceof Error ? error.message : String(error) }))
         }
-      }, [compose, accountId, load])
+      }, [compose, accountId, load, refreshDrafts])
 
       const bindAccount = React.useCallback(async () => {
         setBinding(true)
@@ -346,6 +384,57 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
+      const resumeDraft = React.useCallback(async draft => {
+        setDraftError(null)
+        const loaded = []
+        try {
+          for (let index = 0; index < draft.images.length; index += 1) {
+            const response = await fetch(`${API}/drafts/image?id=${encodeURIComponent(draft.id)}&index=${index}`)
+            if (!response.ok) throw new Error(`读取草稿图片失败（HTTP ${response.status}）`)
+            const blob = await response.blob()
+            loaded.push({
+              file: new File([blob], draft.images[index] ?? `image-${index + 1}.png`, { type: blob.type || 'image/png' }),
+              url: URL.createObjectURL(blob),
+            })
+          }
+          for (const item of filesRef.current) URL.revokeObjectURL(item.url)
+          setCompose(current => ({
+            ...current,
+            files: loaded,
+            images: '',
+            title: draft.title,
+            description: draft.description,
+            topics: draft.topics.join(', '),
+            visibility: draft.visibility,
+            mode: 'draft',
+            draftId: draft.id,
+            busy: false,
+            message: null,
+            error: null,
+          }))
+          setView('compose')
+        } catch (error) {
+          for (const item of loaded) URL.revokeObjectURL(item.url)
+          setDraftError(error instanceof Error ? error.message : String(error))
+        }
+      }, [])
+
+      const deleteDraft = React.useCallback(async id => {
+        if (!window.confirm('删除这条本地草稿记录？不会删除抖音创作中心里的草稿。')) return
+        try {
+          const response = await fetch(`${API}/drafts/remove`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ id }),
+          })
+          const result = await response.json().catch(() => null)
+          if (!response.ok || result?.ok !== true) throw new Error(result?.error ?? `删除失败（HTTP ${response.status}）`)
+          await refreshDrafts()
+        } catch (error) {
+          setDraftError(error instanceof Error ? error.message : String(error))
+        }
+      }, [refreshDrafts])
+
       const selectedAccount = accounts.find(item => item.accountId === accountId) ?? null
       const accountLabel = selectedAccount?.nickname || (accountsLoaded ? (accounts.length === 0 ? '未绑定' : '未选择') : '加载中')
       const needsOnboarding = accountsLoaded && accounts.length === 0
@@ -386,7 +475,7 @@ window.__ModuleLoader__.load({
         : (data?.days ?? [])
       const lastRun = data?.lastRun ?? null
 
-      return h('div', { className: `sw-page${view === 'compose' ? ' sw-compose-mode' : ''}${view === 'accounts' ? ' sw-accounts-mode' : ''}${needsOnboarding ? ' sw-onboarding-mode' : ''}` },
+      return h('div', { className: `sw-page${view === 'compose' ? ' sw-compose-mode' : ''}${view === 'accounts' ? ' sw-accounts-mode' : ''}${view === 'drafts' ? ' sw-drafts-mode' : ''}${needsOnboarding ? ' sw-onboarding-mode' : ''}` },
         h('header', { className: 'sw-header' },
           h('div', { className: 'sw-brand' },
             h('div', { className: 'sw-mark' }, h(Icon, { size: 22 })),
@@ -458,6 +547,11 @@ window.__ModuleLoader__.load({
             type: 'button',
             onClick: () => setView('compose'),
           }, '发布图文'),
+          h('button', {
+            className: `sw-tab${view === 'drafts' ? ' sw-tab-active' : ''}`,
+            type: 'button',
+            onClick: () => setView('drafts'),
+          }, drafts.length === 0 ? '草稿' : `草稿 ${drafts.length}`),
           h('button', {
             className: `sw-tab${view === 'accounts' ? ' sw-tab-active' : ''}`,
             type: 'button',
@@ -569,6 +663,49 @@ window.__ModuleLoader__.load({
             h('p', { className: 'sw-muted' }, '先在一个新的 ego profile 里登录另一个抖音号，再回来绑定。'),
             renderBindForm(),
           ) : null,
+        ),
+
+        h('section', { className: 'sw-card sw-drafts-only' },
+          h('div', { className: 'sw-account-head' },
+            h('h2', { className: 'sw-section-title' }, '草稿历史'),
+            h('button', {
+              className: 'sw-button sw-button-ghost',
+              type: 'button',
+              disabled: draftsLoading,
+              onClick: () => { void refreshDrafts() },
+            }, draftsLoading ? '刷新中…' : '刷新'),
+          ),
+          h('p', { className: 'sw-muted sw-draft-note' }, '只记录在本工作台点「保存草稿」后保存的草稿；创作中心里原有的草稿不在这里。'),
+          draftError === null ? null : h('div', { className: 'sw-error' }, draftError),
+          drafts.length === 0
+            ? h('div', { className: 'sw-empty' }, draftsLoading ? '加载中…' : '还没有本地草稿。在「发布图文」里点「保存草稿」后会出现在这里。')
+            : h('div', { className: 'sw-draft-list' },
+              drafts.map(draft => h('article', { key: draft.id, className: 'sw-draft-card' },
+                h('img', {
+                  className: 'sw-draft-thumb',
+                  src: `${API}/drafts/image?id=${encodeURIComponent(draft.id)}&index=0`,
+                  alt: '',
+                  loading: 'lazy',
+                }),
+                h('div', { className: 'sw-draft-meta' },
+                  h('div', { className: 'sw-draft-title' }, draft.title || '无标题草稿'),
+                  h('div', { className: 'sw-muted' }, `${draft.images.length} 张 · ${visibilityLabel(draft.visibility)} · ${formatDateTime(draft.updatedAt)}`),
+                  draft.description === '' ? null : h('div', { className: 'sw-draft-desc' }, draft.description),
+                ),
+                h('div', { className: 'sw-draft-actions' },
+                  h('button', {
+                    className: 'sw-button',
+                    type: 'button',
+                    onClick: () => { void resumeDraft(draft) },
+                  }, '继续编辑'),
+                  h('button', {
+                    className: 'sw-button sw-button-ghost',
+                    type: 'button',
+                    onClick: () => { void deleteDraft(draft.id) },
+                  }, '删除'),
+                ),
+              )),
+            ),
         ),
 
         h('section', { className: 'sw-card sw-compose-only' },
@@ -859,6 +996,16 @@ const CSS = `
 .sw-steps li { counter-increment: step; position: relative; padding-left: 30px; line-height: 1.7; }
 .sw-steps li::before { content: counter(step); position: absolute; top: 1px; left: 0; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); color: var(--dsw-alias-brand-primary); font-size: 10px; font-weight: 600; }
 .sw-bind-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 520px; }
+.sw-draft-head-actions { display: flex; gap: 8px; }
+.sw-draft-note { margin: -4px 0 10px; }
+.sw-draft-list { display: grid; gap: 8px; }
+.sw-draft-card { display: flex; gap: 10px; align-items: stretch; padding: 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); animation: sw-rise .3s ease both; transition: border-color .18s ease, background .18s ease; }
+.sw-draft-card:hover { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); }
+.sw-draft-thumb { width: 64px; height: 86px; flex: none; border-radius: 8px; object-fit: cover; background: var(--dsw-alias-bg-layer-1); }
+.sw-draft-meta { display: flex; flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 2px; }
+.sw-draft-title { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.sw-draft-desc { overflow: hidden; color: var(--dsw-alias-label-secondary); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.sw-draft-actions { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
 .sw-account-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .sw-account-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .sw-account-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 9px; background: var(--dsw-alias-bg-layer-2); animation: sw-rise .3s ease both; transition: border-color .18s ease, background .18s ease; }
@@ -880,14 +1027,16 @@ const CSS = `
 .sw-platform-desc { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
 .sw-platform-badge { margin-top: auto; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .sw-platform-badge-ok { color: var(--dsw-alias-state-success-primary); }
-.sw-onboarding-only, .sw-accounts-only { display: none; }
+.sw-onboarding-only, .sw-accounts-only, .sw-drafts-only { display: none; }
 .sw-onboarding-mode .sw-onboarding-only { display: block; }
-.sw-onboarding-mode .sw-dashboard-only, .sw-onboarding-mode .sw-tabs, .sw-onboarding-mode .sw-compose-only, .sw-onboarding-mode .sw-accounts-only { display: none; }
+.sw-onboarding-mode .sw-dashboard-only, .sw-onboarding-mode .sw-tabs, .sw-onboarding-mode .sw-compose-only, .sw-onboarding-mode .sw-accounts-only, .sw-onboarding-mode .sw-drafts-only { display: none; }
 .sw-accounts-mode .sw-accounts-only { display: block; }
-.sw-accounts-mode .sw-dashboard-only, .sw-accounts-mode .sw-compose-only { display: none; }
+.sw-accounts-mode .sw-dashboard-only, .sw-accounts-mode .sw-compose-only, .sw-accounts-mode .sw-drafts-only { display: none; }
 .sw-compose-only { display: none; }
 .sw-compose-mode .sw-compose-only { display: block; }
-.sw-compose-mode .sw-dashboard-only { display: none; }
+.sw-compose-mode .sw-dashboard-only, .sw-compose-mode .sw-drafts-only { display: none; }
+.sw-drafts-mode .sw-drafts-only { display: block; }
+.sw-drafts-mode .sw-dashboard-only { display: none; }
 @keyframes sw-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes sw-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes sw-pop { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }

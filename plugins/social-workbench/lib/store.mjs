@@ -119,6 +119,19 @@ CREATE TABLE IF NOT EXISTS web_daily (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (platform, date)
 );
+CREATE TABLE IF NOT EXISTS drafts (
+  id TEXT PRIMARY KEY,
+  platform TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  topics_json TEXT NOT NULL,
+  visibility TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  images_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sync_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   platform TEXT NOT NULL,
@@ -502,6 +515,75 @@ export function openStore(file) {
         },
       }))
     },
+    upsertDraft(draft) {
+      const now = new Date().toISOString()
+      const createdAt = typeof draft.createdAt === 'string' && draft.createdAt !== '' ? draft.createdAt : now
+      db.prepare(`
+        INSERT INTO drafts (id, platform, account_id, title, description, topics_json, visibility, mode, images_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          platform = excluded.platform,
+          account_id = excluded.account_id,
+          title = excluded.title,
+          description = excluded.description,
+          topics_json = excluded.topics_json,
+          visibility = excluded.visibility,
+          mode = excluded.mode,
+          images_json = excluded.images_json,
+          updated_at = excluded.updated_at
+      `).run(
+        draft.id,
+        draft.platform ?? 'douyin',
+        draft.accountId,
+        draft.title ?? '',
+        draft.description ?? '',
+        JSON.stringify(Array.isArray(draft.topics) ? draft.topics : []),
+        draft.visibility ?? 'private',
+        draft.mode ?? 'draft',
+        JSON.stringify(Array.isArray(draft.images) ? draft.images : []),
+        createdAt,
+        now,
+      )
+      return this.getDraft(draft.id)
+    },
+    readDrafts(accountId, limit = 50) {
+      return db.prepare(`
+        SELECT id, platform, account_id, title, description, topics_json, visibility, mode, images_json, created_at, updated_at
+        FROM drafts WHERE platform = 'douyin' AND account_id = ? ORDER BY updated_at DESC LIMIT ?
+      `).all(accountId, limit).map(row => ({
+        id: row.id,
+        platform: row.platform,
+        accountId: row.account_id,
+        title: row.title,
+        description: row.description,
+        topics: parseJsonArray(row.topics_json),
+        visibility: row.visibility,
+        mode: row.mode,
+        images: parseJsonArray(row.images_json),
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }))
+    },
+    getDraft(id) {
+      const row = db.prepare('SELECT * FROM drafts WHERE id = ?').get(id)
+      if (row === undefined) return null
+      return {
+        id: row.id,
+        platform: row.platform,
+        accountId: row.account_id,
+        title: row.title,
+        description: row.description,
+        topics: parseJsonArray(row.topics_json),
+        visibility: row.visibility,
+        mode: row.mode,
+        images: parseJsonArray(row.images_json),
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }
+    },
+    removeDraft(id) {
+      db.prepare('DELETE FROM drafts WHERE id = ?').run(id)
+    },
     readWebTotals(platform, account = 'dsh-social') {
       const row = db.prepare(`
         SELECT works_count, plays, likes, comments, shares, collects, follower_gain, updated_at
@@ -554,6 +636,15 @@ function migrateWebAccountTables(db) {
     INSERT INTO web_daily_account (platform, account, date, works_count, plays, likes, comments, shares, collects, follower_gain, updated_at)
     SELECT platform, 'dsh-social', date, works_count, plays, likes, comments, shares, collects, follower_gain, updated_at FROM web_daily
   `)
+}
+
+function parseJsonArray(value) {
+  try {
+    const parsed = JSON.parse(String(value ?? '[]'))
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
 }
 
 function safeScopes(value) {

@@ -42,6 +42,36 @@ export function apply(ctx) {
     headers: { 'cache-control': 'no-store' },
   })
 
+  const draftsRoot = () => path.join(dataDir(), 'drafts')
+
+  async function persistDraft({ id, accountId, input, images }) {
+    const existing = typeof id === 'string' && id !== '' ? store.getDraft(id) : null
+    const draftId = existing !== null && existing.accountId === accountId ? existing.id : randomUUID()
+    const directory = path.join(draftsRoot(), draftId)
+    await fs.rm(directory, { recursive: true, force: true })
+    await fs.mkdir(directory, { recursive: true })
+    const saved = []
+    for (const [index, source] of images.entries()) {
+      const extension = path.extname(source).toLowerCase()
+      const suffix = /^\.(png|jpe?g|webp|gif)$/.test(extension) ? extension : '.png'
+      const name = `${String(index + 1).padStart(2, '0')}${suffix}`
+      await fs.copyFile(source, path.join(directory, name))
+      saved.push(name)
+    }
+    return store.upsertDraft({
+      id: draftId,
+      platform: 'douyin',
+      accountId,
+      title: input.title ?? '',
+      description: input.description ?? '',
+      topics: Array.isArray(input.topics) ? input.topics : [],
+      visibility: input.visibility ?? 'private',
+      mode: 'draft',
+      images: saved,
+      createdAt: existing?.createdAt,
+    })
+  }
+
   route(`${API}/dashboard`, ['GET'], async request => {
     try {
       const requested = new URL(request.url).searchParams.get('account')
@@ -133,6 +163,58 @@ export function apply(ctx) {
     }
   })
 
+  route(`${API}/drafts`, ['GET'], async request => {
+    try {
+      const requested = new URL(request.url).searchParams.get('account')
+      const accountId = requested === null || requested === ''
+        ? store.readDouyinAccounts()[0]?.accountId
+        : requested
+      return json({ ok: true, drafts: accountId === undefined ? [] : store.readDrafts(accountId) })
+    } catch (error) {
+      return json({ ok: false, error: messageOf(error) }, 500)
+    }
+  })
+
+  route(`${API}/drafts/image`, ['GET'], async request => {
+    const url = new URL(request.url)
+    const id = url.searchParams.get('id') ?? ''
+    const index = Number(url.searchParams.get('index') ?? '0')
+    const draft = store.getDraft(id)
+    if (draft === null || !Number.isInteger(index) || index < 0 || index >= draft.images.length) {
+      return new Response('not found', { status: 404 })
+    }
+    const root = path.resolve(draftsRoot())
+    const file = path.resolve(root, draft.id, draft.images[index])
+    if (!file.startsWith(root + path.sep)) return new Response('not found', { status: 404 })
+    try {
+      const data = await fs.readFile(file)
+      const extension = path.extname(file).toLowerCase()
+      const contentType = extension === '.jpg' || extension === '.jpeg'
+        ? 'image/jpeg'
+        : extension === '.webp'
+          ? 'image/webp'
+          : extension === '.gif'
+            ? 'image/gif'
+            : 'image/png'
+      return new Response(data, { status: 200, headers: { 'content-type': contentType, 'cache-control': 'private, max-age=3600' } })
+    } catch {
+      return new Response('not found', { status: 404 })
+    }
+  })
+
+  route(`${API}/drafts/remove`, ['POST'], async request => {
+    try {
+      const body = await request.json()
+      const id = String(body.id ?? '')
+      const draft = store.getDraft(id)
+      store.removeDraft(id)
+      if (draft !== null) await fs.rm(path.join(draftsRoot(), draft.id), { recursive: true, force: true }).catch(() => {})
+      return json({ ok: true })
+    } catch (error) {
+      return json({ ok: false, error: messageOf(error) }, 400)
+    }
+  })
+
   route(`${API}/douyin/image-note`, ['POST'], async request => {
     try {
       const contentType = request.headers.get('content-type') ?? ''
@@ -152,6 +234,7 @@ export function apply(ctx) {
             await fs.writeFile(target, Buffer.from(await file.arrayBuffer()))
             images.push(target)
           }
+          const draftId = String(form.get('draftId') ?? '')
           const input = {
             images,
             title: String(form.get('title') ?? ''),
@@ -165,6 +248,14 @@ export function apply(ctx) {
           if (account === null || account === undefined) throw new Error('尚未绑定抖音账号')
           const profileId = await resolveProfileId(account.egoProfile)
           result = await publishImageNote(input, { profileId })
+          if (result.ok === true && input.mode === 'draft') {
+            try {
+              result.draft = await persistDraft({ id: draftId, accountId: account.accountId, input: result.payload, images })
+            } catch (error) {
+              result.draftError = messageOf(error)
+              ctx.logger?.warn?.('social-workbench: draft history save failed', error)
+            }
+          }
         } finally {
           await fs.rm(directory, { recursive: true, force: true }).catch(() => {})
         }
@@ -176,6 +267,14 @@ export function apply(ctx) {
         if (account === null || account === undefined) throw new Error('尚未绑定抖音账号')
         const profileId = await resolveProfileId(account.egoProfile)
         result = await publishImageNote(body, { profileId })
+        if (result.ok === true && (body.mode ?? 'draft') === 'draft') {
+          try {
+            result.draft = await persistDraft({ id: String(body.draftId ?? ''), accountId: account.accountId, input: result.payload, images: body.images })
+          } catch (error) {
+            result.draftError = messageOf(error)
+            ctx.logger?.warn?.('social-workbench: draft history save failed', error)
+          }
+        }
       }
       return json(result, result.ok === true ? 200 : 400)
     } catch (error) {
