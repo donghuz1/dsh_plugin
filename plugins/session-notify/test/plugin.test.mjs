@@ -157,7 +157,7 @@ function statusMap(entries) {
 test('插件导出形状：name / inject / 只在 apply 里注册', async () => {
   const h = await harness()
   assert.equal(h.plugin.name, 'session-notify')
-  assert.deepEqual([...h.plugin.inject], ['uiSession', 'sessions', 'locale'])
+  assert.deepEqual([...h.plugin.inject], ['uiSession', 'uiSession.sessionStatus', 'sessions', 'locale'])
   const dict = h.localeRegistrations.find(entry => entry.ns === 'sessionNotify')
   assert.ok(dict, '必须注册 sessionNotify 字典')
   for (const key of [

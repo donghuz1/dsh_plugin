@@ -154,6 +154,17 @@ test('manifest：客户端半区、导出与零依赖', async () => {
   assert.equal(pkg.devDependencies, undefined, '本插件必须零依赖')
 })
 
+test('契约：读取 uiSession.sessionStatus 必须声明注入', async () => {
+  const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'))
+  const client = await readFile(join(ROOT, 'client.js'), 'utf8')
+  assert.ok(client.includes('uiSession.sessionStatus.'),
+    'client.js 不再读取 uiSession.sessionStatus；此时下面的注入可以删掉')
+  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-session-status'),
+    'dsh.client.inject 必须列出 @deepseek-ai/dsh-client-ui-session-status')
+  assert.match(client, /inject: \[[^\]]*'uiSession\.sessionStatus'/,
+    "client 模块 inject 必须含 'uiSession.sessionStatus'，否则访问时抛 cannot get property ... without inject")
+})
+
 test('client.js 是生成物且带上真实包名', async () => {
   const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'))
   const client = await readFile(join(ROOT, 'client.js'), 'utf8')

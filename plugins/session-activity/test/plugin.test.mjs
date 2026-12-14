@@ -390,7 +390,7 @@ const DICTIONARY_KEYS = [
 test('插件形状：name / inject / 两个 shell.overlay entry，不碰侧栏', async () => {
   const harnessed = harness()
   assert.equal(harnessed.plugin.name, 'session-activity')
-  assert.deepEqual([...harnessed.plugin.inject], ['slots', 'locale', 'uiSession', 'sessions', 'uiWorkspace'])
+  assert.deepEqual([...harnessed.plugin.inject], ['slots', 'locale', 'uiSession', 'uiSession.sessionStatus', 'sessions', 'uiWorkspace'])
   assert.equal(harnessed.state.registrations.length, 2)
   const launcher = registrationOf(harnessed.state, 'shell.overlay', 'session-activity.launcher')
   const flyout = registrationOf(harnessed.state, 'shell.overlay', 'session-activity.flyout')

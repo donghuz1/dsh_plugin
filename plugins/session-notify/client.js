@@ -121,7 +121,9 @@ window.__ModuleLoader__.load({
 
     return {
       name: 'session-notify',
-      inject: ['uiSession', 'sessions', 'locale'],
+      // uiSession.sessionStatus 是独立服务（@deepseek-ai/dsh-client-ui-session-status），
+      // 不注入就访问会报 cannot get property "uiSession.sessionStatus" without inject。
+      inject: ['uiSession', 'uiSession.sessionStatus', 'sessions', 'locale'],
       apply(ctx) {
         let disposed = false
         let initialized = false

@@ -923,7 +923,9 @@ window.__ModuleLoader__.load({
 
     return {
       name: 'session-activity',
-      inject: ['slots', 'locale', 'uiSession', 'sessions', 'uiWorkspace'],
+      // uiSession.sessionStatus 是独立服务（@deepseek-ai/dsh-client-ui-session-status），
+      // 不注入就访问会报 cannot get property "uiSession.sessionStatus" without inject。
+      inject: ['slots', 'locale', 'uiSession', 'uiSession.sessionStatus', 'sessions', 'uiWorkspace'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'session-activity: dictionaries')
         const t = ctx.locale.bind(NS)
