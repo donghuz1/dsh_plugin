@@ -27,6 +27,24 @@ window.__ModuleLoader__.load({
     /** 按下后移动超过这个距离才算拖拽，否则按点击处理。 */
     const DRAG_THRESHOLD = 4
 
+    /**
+     * 跳转后等侧栏挂载目标行的上限。目标组折叠时侧栏要先自行展开再渲染行，
+     * 等一两帧是常态；按时间而不是帧数计时，高刷新率屏不会提前放弃。
+     * 帧数上限只防测试桩或异常时钟让重试链空转。
+     */
+    const SIDEBAR_REVEAL_MS = 500
+    const SIDEBAR_REVEAL_MAX_FRAMES = 120
+
+    /** 当前定位链的序号；新的跳转让旧链在下一次检查时退出。 */
+    let revealRun = 0
+
+    /** 单调时钟：浏览器用 performance.now，没有 performance 的环境退回 Date.now。 */
+    function currentTime() {
+      return typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now()
+    }
+
     const zh = {
       'panel.label': '任务动态',
       'panel.title': '任务动态',
@@ -558,6 +576,55 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 侧栏会话列表里的行，按 `data-row-key="session:<id>"` 找。
+     *
+     * 行由 uiWorkspace 的工作区浏览渲染（Rows.tsx 的 SessionNodeItem），挂在
+     * 侧栏滚动容器（`data-sidebar-scrollport`）里；两处属性都由契约测试对照
+     * 运行版本校验。用扫描 + getAttribute 而不是拼属性选择器：会话 id 不必按
+     * CSS 转义。
+     * @returns 行元素；行未挂载时返回 undefined。
+     */
+    function sidebarSessionRow(sessionId) {
+      if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return undefined
+      const key = `session:${sessionId}`
+      // 只在侧栏滚动容器里找：其它区域若将来也用同名行 key，这里不会误滚。
+      for (const sidebar of document.querySelectorAll('[data-sidebar-scrollport]')) {
+        for (const row of sidebar.querySelectorAll('[data-row-key]')) {
+          if (row !== null && typeof row.getAttribute === 'function'
+            && row.getAttribute('data-row-key') === key) return row
+        }
+      }
+      return undefined
+    }
+
+    /**
+     * 跳转后把左侧会话列表滚到该会话行，让入口里的跳转与侧栏位置一致。
+     *
+     * 侧栏不会跟随主视图自己滚动：它的行滚动只在侧栏搜索命中时发生
+     * （revealSessionId），插件接触不到那份局部状态。这里按帧重试到超时：
+     * 目标组折叠时侧栏会先展开并挂载行；行始终不挂载（窄窗抽屉收起、
+     * 用户手动折叠了所在组、行超出该组默认展示条数）就安静放弃，不改其它状态。
+     * 连点多个条目时只认最后一次跳转，旧链不会把侧栏滚回上一个会话。
+     */
+    function revealSidebarRow(sessionId) {
+      if (typeof requestAnimationFrame !== 'function') return
+      const run = ++revealRun
+      const deadline = currentTime() + SIDEBAR_REVEAL_MS
+      let frames = 0
+      const step = () => {
+        if (run !== revealRun) return
+        const row = sidebarSessionRow(sessionId)
+        if (row !== undefined && typeof row.scrollIntoView === 'function') {
+          row.scrollIntoView({ block: 'nearest' })
+          return
+        }
+        frames += 1
+        if (frames < SIDEBAR_REVEAL_MAX_FRAMES && currentTime() < deadline) requestAnimationFrame(step)
+      }
+      requestAnimationFrame(step)
+    }
+
+    /**
      * 造出两个组件：悬浮入口与列表浮层。
      * @param ctx - 客户端插件上下文（用到 uiWorkspace.openSession）。
      * @param store - createStore 产物。
@@ -577,7 +644,7 @@ window.__ModuleLoader__.load({
 
       /**
        * 悬浮入口：可拖动的圆钮，单击开关列表浮层。
-       * 位置存在 store 里（拖拽中只更新内存，松手才落盘）；不碰任何侧栏 DOM。
+       * 位置存在 store 里（拖拽中只更新内存，松手才落盘）；入口本身不碰侧栏 DOM。
        * 挂载时把按钮交给 store 归还焦点，并标记「就绪」，这样「默认展开」只在
        * 入口真的在页面上时自动展开。
        */
@@ -694,7 +761,9 @@ window.__ModuleLoader__.load({
           ctx.uiWorkspace.openSession(sessionId)
         } catch (error) {
           // 会话可能已归档或地址不可达；保持浮层可用即可。
+          return
         }
+        revealSidebarRow(sessionId)
       }
 
       function TaskRow(task, kind, now) {
@@ -874,6 +943,11 @@ window.__ModuleLoader__.load({
           id: 'session-activity.flyout',
           order: 30,
         }, Flyout))
+
+        // 卸载或热重载时作废在途的侧栏定位链：视图已不归本插件管，不该再滚。
+        ctx.effect(() => () => {
+          revealRun += 1
+        }, 'session-activity: sidebar reveal')
 
         ctx.effect(() => {
           const style = document.createElement('style')

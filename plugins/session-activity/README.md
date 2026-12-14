@@ -14,12 +14,12 @@
 
 ## 安装
 
-要求 DSH `^0.2.2-rc.5`（见 `package.json` 的 `engines.dsh`，已按该版本运行时校验）。插件注入 5 个客户端服务，版本过旧会缺服务而不加载。
+要求 DSH `^0.3.0-rc.1`（见 `package.json` 的 `engines.dsh`，已按该版本运行时校验）。插件注入 5 个客户端服务，版本过旧会缺服务而不加载。
 
 从 GitHub 安装已发布版本（其他人用这条）：
 
 ```
-plugin_manager install_bundle "git+https://github.com/donghuz1/dsh_plugin.git#session-activity-v0.2.2-rc.5&path:/plugins/session-activity"
+plugin_manager install_bundle "git+https://github.com/donghuz1/dsh_plugin.git#session-activity-v0.3.0-rc.1&path:/plugins/session-activity"
 ```
 
 本地开发安装（传插件目录的绝对路径）：
@@ -39,6 +39,7 @@ plugin_manager install_bundle <插件目录绝对路径>
 - 点击入口展开浮层（`session-activity.flyout`，同为 `shell.overlay` entry，portal 到 body，`z-index: 200`）；浮层贴在入口旁边——入口在左半屏向右展开，否则向左——垂直居中于入口，宽度 328px，高度不超过视口，内部滚动。
 - 关闭方式是再点一次入口、按 Esc 或点右上角 ×；不挂 document 点击监听，点外部不关闭。
 - 在侧栏换会话不会收起浮层。点列表条目跳转时，未开启「默认展开」则随即收起（一次性启动器）；开启「默认展开」的常驻模式保持展开，方便连着跳转。
+- 点条目跳转后，左侧会话列表滚动到该会话行：按侧栏行的 `data-row-key="session:<id>"` 定位，用 `scrollIntoView({ block: 'nearest' })` 只在需要时移动；行还没挂载时最多等 500ms（等组展开并渲染），连点多个条目只滚最后一次。
 - 可访问性：入口按钮的 `aria-label` 带上任务数，`aria-haspopup` / `aria-expanded` / `aria-controls` 指向浮层；Esc 或关闭按钮关闭后焦点回到入口。
 - 数据订阅 `sessions.list` + `uiSession.sessionStatus` + `uiSession.adapter.current`，会话起止/标题/目录变化即时反映；空白会话与 `origin: 'subagent'` 的子会话不列入。
 - 分组按「运行中 → 待查看 → 今日」互斥优先级；今日用浏览器本地日历日判定，控制器每分钟重算一次，跨零点自动换组。
@@ -57,6 +58,7 @@ plugin_manager install_bundle <插件目录绝对路径>
 - 「默认展开」只存在当前浏览器的 localStorage，换设备/清缓存后回到默认关闭。
 - 「默认展开」只在有运行中/待查看任务时展开；只有今日条目时不自动弹，但手动打开能看到今日组。
 - 今日组可能较长（一天里看过的会话都算），当前不设上限，靠浮层滚动。
+- 侧栏定位是尽力而为：行未挂载时（窄窗抽屉收起、用户手动折叠了所在组、行超出该组默认展示条数）不滚动，也不替用户展开组或抽屉。
 - 没有 Host 半区，也没有视觉回归测试：真实页面渲染仍需人工确认。
 
 ## 目录

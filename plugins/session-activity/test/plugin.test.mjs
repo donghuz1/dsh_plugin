@@ -111,11 +111,28 @@ function fakeReact() {
 function fakeDocument() {
   const appended = []
   const listeners = new Map()
-  return {
+  /** 侧栏滚动容器里的行；插件只在 [data-sidebar-scrollport] 里找。 */
+  const scopedRows = []
+  const sidebar = {
+    rows: scopedRows,
+    querySelectorAll(selector) {
+      if (selector !== '[data-row-key]') throw new Error(`未预期的选择器：${selector}`)
+      return sidebar.rows
+    },
+  }
+  const document = {
     appended,
     listeners,
+    /** 页面里所有伪造行（含侧栏外的），供用例断言。 */
+    rows: [],
+    /** 侧栏滚动容器；置空可模拟侧栏未挂载。 */
+    sidebars: [sidebar],
     body: {},
     head: { appendChild(node) { appended.push(node) } },
+    querySelectorAll(selector) {
+      if (selector !== '[data-sidebar-scrollport]') throw new Error(`未预期的选择器：${selector}`)
+      return document.sidebars
+    },
     createElement(tag) {
       return {
         tag,
@@ -133,6 +150,7 @@ function fakeDocument() {
       listeners.set(type, (listeners.get(type) ?? []).filter(item => item !== listener))
     },
   }
+  return document
 }
 
 /** 取最近一次注册的某类 document 监听器。 */
@@ -203,6 +221,10 @@ function harness(options = {}) {
     },
   }
   const document = fakeDocument()
+  /** requestAnimationFrame 队列：用例手动推进，断言「等到行挂载」与「放弃」。 */
+  const frames = []
+  /** 假时钟：每推进一帧走 16ms，让按时间计的重试上限可判定。 */
+  const clock = { now: 0 }
   const storage = memoryStorage(options.stored ?? {})
   const sessionsList = observable(options.list ?? listOf(options.rows ?? []))
   const statuses = observable(options.statuses ?? new Map())
@@ -244,7 +266,10 @@ function harness(options = {}) {
     sessions: { list: sessionsList },
     uiSession: { sessionStatus: statuses, adapter: { current } },
     uiWorkspace: {
-      openSession(sessionId) { state.opened.push(sessionId) },
+      openSession(sessionId) {
+        if (options.openSessionThrows === true) throw new Error('openSession failed')
+        state.opened.push(sessionId)
+      },
     },
   }
 
@@ -261,6 +286,11 @@ function harness(options = {}) {
     console,
     setInterval: () => 0,
     clearInterval: () => {},
+    requestAnimationFrame(callback) {
+      frames.push(callback)
+      return frames.length
+    },
+    performance: { now: () => clock.now },
   }
   vm.createContext(sandbox)
   vm.runInContext(SOURCE, sandbox)
@@ -300,6 +330,42 @@ function harness(options = {}) {
       statuses.publish(statusMap ?? new Map())
       current.publish({ key: currentId })
     },
+    /** 造一个侧栏会话行放进假 DOM，返回它以便断言 scrollIntoView。 */
+    addSidebarRow(sessionId) {
+      const row = {
+        key: `session:${sessionId}`,
+        options: undefined,
+        getAttribute(name) { return name === 'data-row-key' ? row.key : null },
+        scrollIntoView(options) { row.options = options },
+      }
+      document.rows.push(row)
+      if (document.sidebars.length > 0) document.sidebars[0].rows.push(row)
+      return row
+    },
+    /** 造一个侧栏之外的会话行：同名 key，但插件不该滚它。 */
+    addForeignRow(sessionId) {
+      const row = {
+        key: `session:${sessionId}`,
+        options: undefined,
+        getAttribute(name) { return name === 'data-row-key' ? row.key : null },
+        scrollIntoView(options) { row.options = options },
+      }
+      document.rows.push(row)
+      return row
+    },
+    /** 推进最多 count 帧（每帧 16ms）；队列空了就提前停。返回实际推进的帧数。 */
+    pumpFrames(count = 1) {
+      let pumped = 0
+      while (pumped < count) {
+        const batch = frames.splice(0)
+        if (batch.length === 0) break
+        pumped += 1
+        clock.now += 16
+        for (const callback of batch) callback()
+      }
+      return pumped
+    },
+    pendingFrames() { return frames.length },
     dispose() {
       for (const effect of [...state.effects].reverse()) {
         if (typeof effect.dispose === 'function') effect.dispose()
@@ -491,6 +557,123 @@ test('浮层：运行中/待查看两组、跳过空白与 subagent、点击跳�
   items[1].props.onClick()
   assert.deepEqual(harnessed.state.opened, ['done'])
   assert.equal(harnessed.views.flyout.render(), null, '未开默认展开：跳转后随即收起')
+})
+
+test('跳转后侧栏定位：目标行已在列表里就滚到它', () => {
+  const harnessed = harness()
+  harnessed.publish(
+    [sessionRow('done', { updatedAt: 4000 })],
+    new Map([['done', { running: false, completionUnread: true }]]),
+  )
+  const row = harnessed.addSidebarRow('done')
+  const trigger = harnessed.views.launcher.render()
+  byClass(trigger, 'dsh-sa-launcher')[0].props.onClick()
+  const flyout = harnessed.views.flyout.render()
+  byClass(flyout, 'dsh-sa-item')[0].props.onClick()
+
+  assert.deepEqual(harnessed.state.opened, ['done'])
+  assert.equal(harnessed.pumpFrames(1), 1, '跳转后必须排一帧去找侧栏行')
+  // 跨 VM realm，对象的原型不同，按字段断而不是 deepEqual。
+  assert.equal(row.options.block, 'nearest', '只滚最小距离，不把行顶到视口顶部')
+  assert.equal(harnessed.pendingFrames(), 0, '滚到后停止重试')
+})
+
+test('跳转后侧栏定位：行晚几帧才挂载也能追上', () => {
+  const harnessed = harness()
+  harnessed.publish(
+    [sessionRow('done', { updatedAt: 4000 })],
+    new Map([['done', { running: false, completionUnread: true }]]),
+  )
+  const trigger = harnessed.views.launcher.render()
+  byClass(trigger, 'dsh-sa-launcher')[0].props.onClick()
+  const flyout = harnessed.views.flyout.render()
+  byClass(flyout, 'dsh-sa-item')[0].props.onClick()
+
+  // 组折叠时侧栏先展开再挂载行：目标行第三帧才出现。
+  assert.equal(harnessed.pumpFrames(2), 2)
+  const row = harnessed.addSidebarRow('done')
+  assert.equal(harnessed.pumpFrames(1), 1)
+  assert.equal(row.options.block, 'nearest', '行挂载后仍要滚过去')
+  assert.equal(harnessed.pendingFrames(), 0)
+})
+
+test('跳转后侧栏定位：后一次跳转作废前一次的等待链', () => {
+  const harnessed = harness({ stored: { [DEFAULT_OPEN_KEY]: '1' } })
+  harnessed.publish(
+    [
+      sessionRow('run', { running: true, updatedAt: 5000 }),
+      sessionRow('done', { updatedAt: 4000 }),
+    ],
+    new Map([
+      ['run', { running: true, completionUnread: false }],
+      ['done', { running: false, completionUnread: true }],
+    ]),
+  )
+  harnessed.views.launcher.render()
+  const items = byClass(harnessed.views.flyout.render(), 'dsh-sa-item')
+  items[0].props.onClick()
+  assert.equal(harnessed.pumpFrames(2), 2)
+  items[1].props.onClick()
+
+  // 先点的会话晚挂载：它不能再把侧栏从后一次跳转的目标上滚走。
+  const oldRow = harnessed.addSidebarRow('run')
+  harnessed.pumpFrames(1)
+  assert.equal(oldRow.options, undefined, '旧目标的等待链已作废')
+  const newRow = harnessed.addSidebarRow('done')
+  harnessed.pumpFrames(1)
+  assert.equal(newRow.options.block, 'nearest', '只滚最后一次跳转的目标')
+})
+
+test('跳转后侧栏定位：只找侧栏里的行，侧栏未挂载就不滚别处', () => {
+  const harnessed = harness()
+  harnessed.publish(
+    [sessionRow('done', { updatedAt: 4000 })],
+    new Map([['done', { running: false, completionUnread: true }]]),
+  )
+  const foreign = harnessed.addForeignRow('done')
+  // 窄窗或侧栏未挂载：页面里即便有同名 key 的行，也不能滚它。
+  harnessed.document.sidebars = []
+  const trigger = harnessed.views.launcher.render()
+  byClass(trigger, 'dsh-sa-launcher')[0].props.onClick()
+  const flyout = harnessed.views.flyout.render()
+  byClass(flyout, 'dsh-sa-item')[0].props.onClick()
+
+  harnessed.pumpFrames(100)
+  assert.equal(foreign.options, undefined, '侧栏之外的同名行不受影响')
+})
+
+test('跳转失败时不启动侧栏定位链', () => {
+  const harnessed = harness({ openSessionThrows: true })
+  harnessed.publish(
+    [sessionRow('done', { updatedAt: 4000 })],
+    new Map([['done', { running: false, completionUnread: true }]]),
+  )
+  const row = harnessed.addSidebarRow('done')
+  const trigger = harnessed.views.launcher.render()
+  byClass(trigger, 'dsh-sa-launcher')[0].props.onClick()
+  const flyout = harnessed.views.flyout.render()
+  byClass(flyout, 'dsh-sa-item')[0].props.onClick()
+
+  assert.equal(harnessed.pendingFrames(), 0, '没跳过去就不该找行')
+  assert.equal(row.options, undefined)
+  assert.equal(harnessed.views.flyout.render(), null, '失败也照常收起浮层')
+})
+
+test('跳转后侧栏定位：行一直不挂载就安静放弃', () => {
+  const harnessed = harness()
+  harnessed.publish(
+    [sessionRow('done', { updatedAt: 4000 })],
+    new Map([['done', { running: false, completionUnread: true }]]),
+  )
+  const trigger = harnessed.views.launcher.render()
+  byClass(trigger, 'dsh-sa-launcher')[0].props.onClick()
+  const flyout = harnessed.views.flyout.render()
+  byClass(flyout, 'dsh-sa-item')[0].props.onClick()
+
+  const pumped = harnessed.pumpFrames(100)
+  assert.ok(pumped > 0 && pumped < 100, '重试会自己停下，不把帧队列耗尽')
+  assert.equal(harnessed.pendingFrames(), 0, '放弃后不留排队的帧')
+  assert.equal(harnessed.document.rows.length, 0, '不自己往侧栏塞行')
 })
 
 test('默认展开的常驻模式：点条目跳转后保持展开', async () => {

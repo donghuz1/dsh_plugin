@@ -70,7 +70,8 @@ if (generated.includes(ID_PLACEHOLDER) || generated.includes(MODEL_PLACEHOLDER))
 // 所以在构建期逐个确认它们出现在产物里。
 for (const marker of [
   'shell.overlay', 'sessionStatus', 'completionUnread',
-  'adapter', 'openSession', 'dsh.session-activity.default-open', 'dsh.session-activity.position',
+  'adapter', 'openSession', "getAttribute('data-row-key')", "'[data-sidebar-scrollport]'", 'scrollIntoView',
+  'dsh.session-activity.default-open', 'dsh.session-activity.position',
   "require('react')", "require('react-dom')",
 ]) {
   if (!generated.includes(marker)) throw new Error(`client.js 缺少运行时标记：${marker}`)
