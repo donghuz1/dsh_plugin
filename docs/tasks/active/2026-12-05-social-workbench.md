@@ -129,3 +129,9 @@
 ## 待确认
 
 - P1 启动时机与 ego 专用 profile 的创建（新建专用 profile，只登抖音，首次扫码一次）。
+
+## 0.3.0-rc.1 适配
+
+- 2026-12-14：DSH 升级到 `0.3.0-rc.1` 后，插件 `engines.dsh` 仍停在 `^0.2.2-rc.5`，被 plugin manager 判为 `incompatible-version`、rows 为空。
+- 将 `package.json` 的 `version` 与 `engines.dsh` 对齐为 `0.3.0-rc.1`；新增契约测试从运行中的 app.asar 读 `dsh/package.json`，校验插件版本与 engines 版本段，防止下次 DSH 升级再次静默失效。
+- 验证：`node build.mjs`、`node --check client.js`、`node --test 'test/*.test.mjs'` 全绿；需重启 DSH 后确认 plugin manager 不再报 incompatible-version。
