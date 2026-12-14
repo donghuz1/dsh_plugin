@@ -38,4 +38,5 @@
   `pnpm add "git+https://github.com/donghuz1/dsh_plugin.git#session-title-rule-v1.0.0&path:/plugins/session-title-rule"` 成功；
   安装后的包名、`client.js` 模块 id、`engines.dsh` 与仓库一致。
 - 0.2.2-rc.5 重发：tag 与版本对齐 DSH `0.2.2-rc.5`，过程见 `2026-11-23-adapt-0.2.2-rc.5.md`。
+- 0.3.0-rc.1 发布：tag `session-title-rule-v0.3.0-rc.1`（指向 `7a8184f`）已推送；公开仓库安装验证通过，装上的版本 0.3.0-rc.1、`engines.dsh ^0.3.0-rc.1`。
 - 待验证：朋友机器上 `install_bundle` 后的标题行为。
