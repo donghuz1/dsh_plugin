@@ -37,4 +37,5 @@
   安装内容包含 `client.js`、`index.js`、`cordis.patch.yml`、`locale/`、`icon.svg`，包名与 `client.js` 模块 id 一致。
 - 0.2.2-rc.5 重发：tag 与版本对齐 DSH `0.2.2-rc.5`，过程见 `2026-11-23-adapt-0.2.2-rc.5.md`。
 - 0.3.0-rc.1 发布：tag `session-notify-v0.3.0-rc.1`（指向 `7a8184f`）已推送；公开仓库安装验证通过，装上的版本 0.3.0-rc.1、`engines.dsh ^0.3.0-rc.1`。
+- 0.3.0-rc.1 重发：首版 `client.js` 缺 `'uiSession.sessionStatus'` 注入，页面报 `cannot get property ... without inject`；修复提交 `dc62d0d` 后 tag 强制改指该提交。
 - 待验证：朋友机器上 `install_bundle` 后的通知行为（审批/提问/计划确认/一轮结束）。
