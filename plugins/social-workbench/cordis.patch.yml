@@ -1,0 +1,3 @@
+- insert:
+    - id: social-workbench
+      name: '@local/dsh-social-workbench'

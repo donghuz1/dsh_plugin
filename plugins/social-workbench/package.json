@@ -1,0 +1,42 @@
+{
+  "name": "@local/dsh-social-workbench",
+  "version": "0.3.0-rc.1",
+  "private": true,
+  "type": "module",
+  "description": "社交账号数据工作台：汇总抖音账号作品与互动数据，提供看板与 Agent 工具",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "src/client.js",
+    "build.mjs",
+    "lib",
+    "bin",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test 'test/*.test.mjs'"
+  }
+}
