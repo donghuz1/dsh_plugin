@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-session-activity",
-  "version": "0.2.2-rc.5",
+  "version": "0.3.0-rc.1",
   "private": true,
   "type": "module",
   "description": "在侧栏列出运行中、待查看与今日会话，点一下跳到对应会话",
@@ -18,7 +18,7 @@
     "directory": "plugins/session-activity"
   },
   "engines": {
-    "dsh": "^0.2.2-rc.5"
+    "dsh": "^0.3.0-rc.1"
   },
   "exports": {
     ".": "./index.js",

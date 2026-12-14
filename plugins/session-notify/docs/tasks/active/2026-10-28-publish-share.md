@@ -8,9 +8,9 @@
 ## 约束与已确认
 
 - 仓库公开：`https://github.com/donghuz1/dsh_plugin`，`develop` 为默认分支。
-- 当前发布版本 `0.2.2-rc.5`，tag `session-notify-v0.2.2-rc.5`（旧 tag `session-notify-v1.0.0` 保留）。
-- 当前 DSH 运行时 `0.2.2-rc.5`；`engines.dsh` 取 `^0.2.2-rc.5`，与版本同名。
-- 安装 spec：`git+https://github.com/donghuz1/dsh_plugin.git#session-notify-v0.2.2-rc.5&path:/plugins/session-notify`。
+- 当前发布版本 `0.3.0-rc.1`，tag `session-notify-v0.3.0-rc.1`（旧 tag `session-notify-v1.0.0`、`session-notify-v0.2.2-rc.5` 保留）。
+- 当前 DSH 运行时 `0.3.0-rc.1`；`engines.dsh` 取 `^0.3.0-rc.1`，与版本同名。
+- 安装 spec：`git+https://github.com/donghuz1/dsh_plugin.git#session-notify-v0.3.0-rc.1&path:/plugins/session-notify`。
 - 纯客户端插件；新装热应用，移动插件目录后需重装并重启。
 - 升级没有原位通道：先 `remove_bundle @local/dsh-session-notify`，再按新 tag 安装。
 
@@ -25,7 +25,7 @@
 ## 验收标准
 
 - 插件门禁通过：`build.mjs`、`node --check client.js`、`node --test 'test/*.test.mjs'`。
-- 用公开仓库执行 `pnpm add "git+https://github.com/donghuz1/dsh_plugin.git#session-notify-v0.2.2-rc.5&path:/plugins/session-notify"` 成功，安装后的包名与 `client.js` 模块 id 一致。
+- 用公开仓库执行 `pnpm add "git+https://github.com/donghuz1/dsh_plugin.git#session-notify-v0.3.0-rc.1&path:/plugins/session-notify"` 成功，安装后的包名与 `client.js` 模块 id 一致。
 - 朋友执行 `install_bundle` 后 `list_plugins` 出现 `session-notify` 且 `fiberPhase: active`；审批/提问/一轮结束时收到系统通知。
 
 ## 验证与结果

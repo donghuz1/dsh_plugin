@@ -44,6 +44,15 @@ const SOURCES = {
     tree: 'packages/client/ui-session/src/client/index.ts',
     asar: 'dsh-client-ui-session/src/client/index.ts',
   },
+  // 0.3.0 起会话状态表由独立包并入 uiSession。
+  sessionStatusService: {
+    tree: 'packages/client/ui-session-status/src/client/status.ts',
+    asar: 'dsh-client-ui-session-status/src/client/status.ts',
+  },
+  sessionTypes: {
+    tree: 'packages/core/session/src/types.ts',
+    asar: 'dsh-session/src/types.ts',
+  },
   sessionsContract: {
     tree: 'packages/api/session-controller/src/client/contract/sessions.ts',
     asar: 'dsh-api-session-controller/src/client/contract/sessions.ts',
@@ -55,6 +64,14 @@ const SOURCES = {
   navigation: {
     tree: 'packages/client/ui-workspace/src/client/navigation.ts',
     asar: 'dsh-client-ui-workspace/src/client/navigation.ts',
+  },
+  sidebarRows: {
+    tree: 'packages/client/ui-workspace/src/client/rows/Rows.tsx',
+    asar: 'dsh-client-ui-workspace/src/client/rows/Rows.tsx',
+  },
+  sidebarRoot: {
+    tree: 'packages/client/ui-sidebar/src/client/SidebarRoot.tsx',
+    asar: 'dsh-client-ui-sidebar/src/client/SidebarRoot.tsx',
   },
   locale: {
     tree: 'packages/client/locale/src/client/index.ts',
@@ -77,8 +94,9 @@ async function readAsarFile(asarPath, innerPath) {
     const head = Buffer.alloc(16)
     await handle.read(head, 0, 16, 0)
     const headerSize = head.readUInt32LE(4)
-    const jsonLength = headerSize - 8
-    if (jsonLength <= 0) return undefined
+    // JSON 长度在 offset 12；headerSize 含 4 字节长度前缀与对齐填充，不能拿来减。
+    const jsonLength = head.readUInt32LE(12)
+    if (jsonLength <= 0 || jsonLength > headerSize) return undefined
     const headerBytes = Buffer.alloc(jsonLength)
     await handle.read(headerBytes, 0, jsonLength, 16)
     let node = JSON.parse(headerBytes.toString('utf8'))
@@ -156,7 +174,8 @@ test('client.js 是生成物且带上真实包名与运行时标记', async () =
   assert.ok(!/^\s*export\s/m.test(client), 'client.js 是经典脚本，不能残留 ESM export')
   for (const marker of [
     'shell.overlay', 'sessionStatus', 'completionUnread',
-    'adapter', 'openSession', 'dsh.session-activity.default-open', 'dsh.session-activity.position',
+    'adapter', 'openSession', "getAttribute('data-row-key')", "'[data-sidebar-scrollport]'", 'scrollIntoView',
+    'dsh.session-activity.default-open', 'dsh.session-activity.position',
     "require('react')",
   ]) {
     assert.ok(client.includes(marker), `client.js 必须使用 ${marker}`)
@@ -219,9 +238,12 @@ test('契约：shell.overlay 是 click-through 的全局浮层', async (t) => {
 test('契约：uiSession 暴露 sessionStatus、running、completionUnread 与 adapter.current', async (t) => {
   const uiSession = await source(t, 'uiSession')
   if (uiSession === undefined) return
-  assert.match(uiSession, /readonly sessionStatus: HostObservable<SessionStatusSnapshot>/)
-  assert.match(uiSession, /readonly running: boolean \| undefined/)
-  assert.match(uiSession, /readonly completionUnread: boolean/)
+  const status = await source(t, 'sessionStatusService')
+  if (status === undefined) return
+  assert.match(status, /readonly sessionStatus: UiSessionStatus/)
+  assert.match(status, /implements HostObservable<SessionStatusSnapshot>/)
+  assert.match(status, /readonly running: boolean \| undefined/)
+  assert.match(status, /readonly completionUnread: boolean/)
   assert.match(uiSession, /adapter: SlotScopeAdapter/)
   assert.match(uiSession, /current: this\.current/)
 })
@@ -233,13 +255,39 @@ test('契约：sessions.list 快照含 id/title/blank/origin/running/updatedAt',
   assert.match(contract, /readonly list: ObservableSnapshot<SessionListState>/)
   const summary = service.match(/export interface SessionSummary \{[\s\S]*?\n\}/)
   assert.ok(summary, 'SessionSummary 必须存在')
-  for (const field of ['id: SessionId', 'title?: string', 'cwd?: string', "origin?: 'subagent'", 'running: boolean', 'blank: boolean', 'updatedAt: number']) {
+  for (const field of ['id: SessionId', 'title?: string', 'cwd?: string', 'origin?: SessionOrigin', 'running: boolean', 'blank: boolean', 'updatedAt: number']) {
     assert.ok(summary[0].includes(field), `SessionSummary 缺少 ${field}`)
   }
+  const types = await source(t, 'sessionTypes')
+  if (types === undefined) return
+  const origin = /export type SessionOrigin = ([^\n]+)/.exec(types)
+  assert.ok(origin, '找不到 SessionOrigin 声明')
+  assert.ok(origin[1].includes("'subagent'"), "SessionOrigin 必须仍含 'subagent'，否则 subagent 会话会被当成主对话")
   const listState = service.match(/export interface SessionListState \{[\s\S]*?\n\}/)
   assert.ok(listState, 'SessionListState 必须存在')
   assert.match(listState[0], /ids: SessionId\[\]/)
   assert.match(listState[0], /byId: Record<SessionId, SessionSummary>/)
+})
+
+test('契约：侧栏会话行带 data-row-key="session:<id>"', async (t) => {
+  if (existsSync(APP_ASAR)) {
+    const text = await readAsarFile(APP_ASAR, ASAR_ROOT + SOURCES.sidebarRows.asar)
+    assert.ok(text !== undefined, `运行版本里读不到 ${SOURCES.sidebarRows.asar}，这条契约会空跑`)
+  }
+  const rows = await source(t, 'sidebarRows')
+  if (rows === undefined) return
+  // 只钉「属性名 + session: 前缀」这个契约，容忍 JSX 里的空白差异。
+  assert.match(rows, /data-row-key=\{\s*`session:\$\{[^}]+\}`\s*\}/, '插件靠这个属性在侧栏里定位会话行')
+})
+
+test('契约：侧栏滚动容器带 data-sidebar-scrollport', async (t) => {
+  if (existsSync(APP_ASAR)) {
+    const text = await readAsarFile(APP_ASAR, ASAR_ROOT + SOURCES.sidebarRoot.asar)
+    assert.ok(text !== undefined, `运行版本里读不到 ${SOURCES.sidebarRoot.asar}，这条契约会空跑`)
+  }
+  const sidebar = await source(t, 'sidebarRoot')
+  if (sidebar === undefined) return
+  assert.match(sidebar, /data-sidebar-scrollport=/, '插件把行查找限定在这个容器里')
 })
 
 test('契约：uiWorkspace.openSession 存在', async (t) => {

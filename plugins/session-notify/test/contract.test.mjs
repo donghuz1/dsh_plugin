@@ -7,7 +7,7 @@
  * 对照 DSH 源码校验。
  *
  * 源码优先从**运行中 DSH Desktop 的 app.asar** 读（随包发布的上游源码），做到
- * 验证的是「现在跑着的那一版」（当前 0.2.2-rc.5）；没有应用包时回退到
+ * 验证的是「现在跑着的那一版」（当前 0.3.0-rc.1）；没有应用包时回退到
  * ../deepseek-harness 检出。两者都缺失则跳过。
  */
 import { test } from 'node:test'
@@ -31,6 +31,15 @@ const SOURCES = {
   uiSession: {
     tree: 'packages/client/ui-session/src/client/index.ts',
     asar: 'dsh-client-ui-session/src/client/index.ts',
+  },
+  // 0.3.0 起会话状态表由独立包并入 uiSession。
+  sessionStatusService: {
+    tree: 'packages/client/ui-session-status/src/client/status.ts',
+    asar: 'dsh-client-ui-session-status/src/client/status.ts',
+  },
+  sessionTypes: {
+    tree: 'packages/core/session/src/types.ts',
+    asar: 'dsh-session/src/types.ts',
   },
   uiApprovalContract: {
     tree: 'packages/client/ui-approval/src/client/contract/slots.ts',
@@ -77,8 +86,9 @@ async function readAsarFile(asarPath, innerPath) {
     const head = Buffer.alloc(16)
     await handle.read(head, 0, 16, 0)
     const headerSize = head.readUInt32LE(4)
-    const jsonLength = headerSize - 8
-    if (jsonLength <= 0) return undefined
+    // JSON 长度在 offset 12；headerSize 含 4 字节长度前缀与对齐填充，不能拿来减。
+    const jsonLength = head.readUInt32LE(12)
+    if (jsonLength <= 0 || jsonLength > headerSize) return undefined
     const headerBytes = Buffer.alloc(jsonLength)
     await handle.read(headerBytes, 0, jsonLength, 16)
     let node = JSON.parse(headerBytes.toString('utf8'))
@@ -205,11 +215,14 @@ test('运行中的 DSH 与 engines.dsh 同一版本段', async (t) => {
 test('契约：uiSession 暴露 sessionStatus / adapter.current / pendingInteraction', async (t) => {
   const text = await source(t, 'uiSession')
   if (text === undefined) return
-  assert.match(text, /readonly sessionStatus: HostObservable<SessionStatusSnapshot>/)
+  const status = await source(t, 'sessionStatusService')
+  if (status === undefined) return
+  assert.match(status, /readonly sessionStatus: UiSessionStatus/)
+  assert.match(status, /implements HostObservable<SessionStatusSnapshot>/)
   assert.match(text, /readonly adapter: SlotScopeAdapter/)
   assert.match(text, /current: this\.current/)
-  assert.match(text, /pendingInteraction: SessionPendingInteraction/)
-  assert.match(text, /completionUnread: boolean/)
+  assert.match(status, /pendingInteraction: SessionPendingInteraction/)
+  assert.match(status, /completionUnread: boolean/)
 })
 
 test('契约：approval 的 pending 形状是 kind/key/toolName/reason/sessionId', async (t) => {
@@ -262,9 +275,14 @@ test('契约：会话摘要提供 title / origin / running（完成提醒的判�
   if (text === undefined) return
   const summary = /export interface SessionSummary \{([\s\S]*?)\n\}/.exec(text)
   assert.ok(summary, 'SessionSummary 必须存在')
-  for (const field of ['title?: string', "origin?: 'subagent'", 'running: boolean']) {
+  for (const field of ['title?: string', 'origin?: SessionOrigin', 'running: boolean']) {
     assert.ok(summary[1].includes(field), `SessionSummary 缺少 ${field}`)
   }
+  const types = await source(t, 'sessionTypes')
+  if (types === undefined) return
+  const origin = /export type SessionOrigin = ([^\n]+)/.exec(types)
+  assert.ok(origin, '找不到 SessionOrigin 声明')
+  assert.ok(origin[1].includes("'subagent'"), "SessionOrigin 必须仍含 'subagent'，否则 subagent 会话会被当成主对话")
   const listState = /export interface SessionListState \{([\s\S]*?)\n\}/.exec(text)
   assert.ok(listState, 'SessionListState 必须存在')
   assert.match(listState[1], /byId: Record<SessionId, SessionSummary>/,

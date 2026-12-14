@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-session-title-rule",
-  "version": "0.2.2-rc.5",
+  "version": "0.3.0-rc.1",
   "private": true,
   "type": "module",
   "description": "把 DSH 会话标题统一成 MMDD｜类型｜主题",
@@ -17,7 +17,7 @@
     "directory": "plugins/session-title-rule"
   },
   "engines": {
-    "dsh": "^0.2.2-rc.5"
+    "dsh": "^0.3.0-rc.1"
   },
   "exports": {
     ".": "./index.js",

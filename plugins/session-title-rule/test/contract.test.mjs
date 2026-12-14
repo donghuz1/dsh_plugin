@@ -7,7 +7,7 @@
  * 是好的"（fiber active）。这里逐个对照 DSH 源码校验。
  *
  * 源码优先从**运行中 DSH Desktop 的 app.asar** 读（随包发布的上游源码），做到
- * 验证的是「现在跑着的那一版」（当前 0.2.2-rc.5）；没有应用包时回退到
+ * 验证的是「现在跑着的那一版」（当前 0.3.0-rc.1）；没有应用包时回退到
  * ../deepseek-harness 检出。两者都缺失时相关用例显式跳过并说明，其余用例
  * （命名一致性、产物同步、patch 语义）照常执行。
  */
@@ -60,8 +60,9 @@ const SOURCES = {
     asar: 'dsh-llm/src/index.ts',
   },
   sessions: {
-    tree: 'packages/core/session/src/index.ts',
-    asar: 'dsh-session/src/index.ts',
+    // 0.3.0 起 dsh-session 只剩类型，`ctx.sessions` 服务由 dsh-session-store 提供。
+    tree: 'packages/core/session-store/src/index.ts',
+    asar: 'dsh-session-store/src/index.ts',
   },
   sessionTypes: {
     tree: 'packages/core/session/src/types.ts',
@@ -97,8 +98,9 @@ async function readAsarFile(asarPath, innerPath) {
     const head = Buffer.alloc(16)
     await handle.read(head, 0, 16, 0)
     const headerSize = head.readUInt32LE(4)
-    const jsonLength = headerSize - 8
-    if (jsonLength <= 0) return undefined
+    // JSON 长度在 offset 12；headerSize 含 4 字节长度前缀与对齐填充，不能拿来减。
+    const jsonLength = head.readUInt32LE(12)
+    if (jsonLength <= 0 || jsonLength > headerSize) return undefined
     const headerBytes = Buffer.alloc(jsonLength)
     await handle.read(headerBytes, 0, jsonLength, 16)
     let node = JSON.parse(headerBytes.toString('utf8'))
@@ -329,7 +331,7 @@ test('sessions 服务提供 list() 与 get()', async (t) => {
   if (src === undefined) return
 
   assert.ok(src.includes("super(ctx, 'sessions')"), '服务键名必须是 sessions')
-  assert.ok(src.includes('list(): Session[]'), 'sessions.list() 的签名变了')
+  assert.ok(src.includes('list(): SessionInterface[]'), 'sessions.list() 的签名变了')
   assert.ok(/get\(id: SessionId\)/.test(src), 'sessions.get() 的签名变了')
 })
 
@@ -342,7 +344,10 @@ test('SessionHeader 的字段名：createdAt / cwd / parentSession / origin', as
   assert.ok(header[1].includes('readonly createdAt: number'), 'createdAt 是 MMDD 的唯一时间来源')
   assert.ok(header[1].includes('readonly cwd?: string'), 'cwd 用于取项目名')
   assert.ok(header[1].includes('readonly parentSession?: SessionId'), 'parentSession 用于判定非主对话')
-  assert.ok(header[1].includes("readonly origin?: 'subagent'"), 'origin 用于判定 subagent 会话')
+  assert.ok(header[1].includes('readonly origin?: SessionOrigin'), 'origin 用于判定 subagent 会话')
+  const origin = /export type SessionOrigin = ([^\n]+)/.exec(src)
+  assert.ok(origin, '找不到 SessionOrigin 声明')
+  assert.ok(origin[1].includes("'subagent'"), "SessionOrigin 必须仍含 'subagent'，否则 subagent 会话会被当成主对话")
 })
 
 test('app-boot 提供 dshHomePath，用于定位尝试记录', async (t) => {

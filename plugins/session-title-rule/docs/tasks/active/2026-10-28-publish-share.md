@@ -8,9 +8,9 @@
 ## 约束与已确认
 
 - 仓库公开，GitHub 账号 `donghuz1`，本机 SSH 已确认可推送。
-- 当前发布版本 `0.2.2-rc.5`，tag `session-title-rule-v0.2.2-rc.5`（旧 tag `session-title-rule-v1.0.0` 保留）。
-- 当前 DSH 运行时 `0.2.2-rc.5`；`engines.dsh` 取 `^0.2.2-rc.5`，安装时不满足由 `install_bundle` 拒绝。
-- 安装 spec：`git+https://github.com/donghuz1/dsh_plugin.git#session-title-rule-v0.2.2-rc.5&path:/plugins/session-title-rule`。
+- 当前发布版本 `0.3.0-rc.1`，tag `session-title-rule-v0.3.0-rc.1`（旧 tag `session-title-rule-v1.0.0`、`session-title-rule-v0.2.2-rc.5` 保留）。
+- 当前 DSH 运行时 `0.3.0-rc.1`；`engines.dsh` 取 `^0.3.0-rc.1`，安装时不满足由 `install_bundle` 拒绝。
+- 安装 spec：`git+https://github.com/donghuz1/dsh_plugin.git#session-title-rule-v0.3.0-rc.1&path:/plugins/session-title-rule`。
 - 升级没有原位通道：先 `remove_bundle`，再按新 tag 安装。
 
 ## 影响文件清单
