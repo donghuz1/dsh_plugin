@@ -1,0 +1,10 @@
+#!/bin/sh
+# 提交信息格式：<type>: <描述>，type ∈ feat/fix/refactor/docs/test/chore/perf
+msg=$(head -n 1 "$1" 2>/dev/null || true)
+case "$msg" in
+  Merge\ *|Revert\ *|fixup!\ *|squash!\ *) exit 0 ;;
+esac
+printf '%s\n' "$msg" | grep -Eq '^(feat|fix|refactor|docs|test|chore|perf)(\([^)]+\))?: .+' && exit 0
+echo "commit 信息必须是 <type>: <描述>，type ∈ feat/fix/refactor/docs/test/chore/perf" >&2
+echo "收到：$msg" >&2
+exit 1

@@ -4,9 +4,15 @@
 
 本文件只写**本仓库特有**的约定。跨项目常驻守则见 `~/.dsh/AGENTS.md`，不在此重复。
 
+## 目标
+
+- 新插件从建目录到装进运行中的 DSH 并在 UI 验证生效，≤30 分钟，零手工改 profile。
+- 可机器判定的条目全部由 `bash tools/check.sh` 覆盖；覆盖不了的列进「未验证」，不假装覆盖。
+- DSH 升版后 24 小时内，四个插件的契约测试全绿。
+
 ## 零、Node 解释器
 
-本仓库不依赖系统 Node（`node` 很可能不在 PATH 上）。先用 DSH 内置解释器定义一个变量，**本节之后的命令都假定 `$NODE` 已存在**：
+本仓库不依赖系统 Node（`node` 很可能不在 PATH 上）。每条 bash 调用都是新 shell，命令片段里先定义 `$NODE`：
 
 ```bash
 export NODE=~/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node
@@ -18,6 +24,9 @@ export NODE=~/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node
 dsh_plugin/
 ├── AGENTS.md                    # 本文件
 ├── README.md                    # 仓库总览与插件清单
+├── .selfcheck.json              # 项目门禁规则（project-self-check 读取）
+├── tools/check.sh               # 门禁统一入口（含 hooks 初始化）
+├── hooks/commit-msg             # 提交信息格式检查（core.hooksPath）
 ├── docs/                        # 仓库级文档（跨插件的常驻知识）
 │   ├── 架构/                    # DSH 机制说明
 │   ├── 指南/                    # 上手路线、demo 教程
@@ -129,7 +138,7 @@ $NODE docs/参考/刷新-dsh-官方文档.mjs --with-english     # 同时拷英�
 
 编号**跨插件全局递增**，这样 `git log --grep "note:NNNN"` 在全仓唯一。
 
-文件名：`YYYY-MM-DD-NNNN-<短标题>.md`，放在 `docs/notes/`（跨插件）或 `plugins/<名>/docs/notes/`（单插件）。
+文件名：`YYYY-MM-DD-NNNN-<短标题>.md`，单插件放 `plugins/<名>/docs/notes/`；跨插件放 `docs/notes/`（按需创建）。
 
 取下一个可用编号：
 
@@ -142,26 +151,21 @@ find docs plugins -path '*/notes/*' -name '*.md' -exec basename {} \; \
 
 ## 五、门禁
 
-单插件：
+提交前：
 
 ```bash
-cd plugins/<插件名>
-$NODE build.mjs                 # 生成 client.js（含插件自己的不变量断言）
-$NODE --check client.js         # 语法
-$NODE --test 'test/*.test.mjs'  # 契约测试
-
-# 产物与源同步（在插件目录里跑）
-$NODE build.mjs && git diff --quiet -- client.js || echo "client.js 与源不同步，需重新 build"
+bash tools/check.sh --full
 ```
 
-全仓（提交前跑这个）：
+`--full` 会重写 `client.js`、跑全仓 build/check/test，再跑 AGENTS.md 审计；工作区有未提交改动时先确认。
+
+只读快速版（不写工作区）：
 
 ```bash
-for d in plugins/*/; do
-  (cd "$d" && $NODE build.mjs && $NODE --check client.js && $NODE --test 'test/*.test.mjs') \
-    || { echo "门禁失败: $d"; exit 1; }
-done
+bash tools/check.sh
 ```
+
+脚本缺 Node 或 `project-self-check` 时 exit 2，那是「无法验证」，不是通过。
 
 ## 六、安装进 profile
 
@@ -221,6 +225,6 @@ window.__ModuleLoader__.load({
 
 ## 八、分支与提交
 
-- 分支模型沿用全局守则的 GitFlow。本仓库实际约定：`feature/*` 从 `develop` 切出，完成后合回 `develop`；`main` 只收发布。
-- commit 格式 `<type>: <描述>`，type 取 `feat`/`fix`/`refactor`/`docs`/`test`/`chore`/`perf`。
+- `feature/*` 从 `develop` 切出，完成后合回 `develop`；`main` 只收发布。
+- commit 格式由 `hooks/commit-msg` 强制，判据见全局守则 §7.1。
 - 决策笔记对应的提交在 subject 尾部标 `[note:NNNN]`。

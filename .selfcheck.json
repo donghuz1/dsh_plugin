@@ -1,0 +1,24 @@
+{
+  "checks": [
+    {
+      "id": "plugin-self-contained",
+      "kind": "imports",
+      "level": "fail",
+      "include": ["plugins/**"],
+      "onlyWithin": ["self"],
+      "selfDepth": 2,
+      "message": "插件必须自包含：不得引用自己目录之外的路径",
+      "why": "AGENTS.md §二.3 原本是 bash 循环靠人手跑，接进门禁后每次改动自动判定",
+      "addedAt": "2026-11-27"
+    },
+    {
+      "id": "hooks-enabled",
+      "kind": "command",
+      "level": "fail",
+      "command": "test \"$(git config --get core.hooksPath)\" = hooks && test -x hooks/commit-msg",
+      "message": "commit-msg hook 未启用：跑 bash tools/check.sh --install",
+      "why": "全局 §7.1 的提交格式以前只靠人看，hook 是提交时唯一能阻断的检查",
+      "addedAt": "2026-12-05"
+    }
+  ]
+}
