@@ -59,12 +59,12 @@
 
 ## 安装
 
-要求 DSH `^0.3.0-rc.1`（见 `package.json` 的 `engines.dsh`）；不满足时 `install_bundle` 会拒绝安装并回滚。
+要求 DSH `^0.3.0-rc.4`（见 `package.json` 的 `engines.dsh`）；不满足时 `install_bundle` 会拒绝安装并回滚。
 
 从 GitHub 安装已发布版本（其他人用这条）：
 
 ```
-plugin_manager install_bundle "git+https://github.com/donghuz1/dsh_plugin.git#session-title-rule-v0.3.0-rc.1&path:/plugins/session-title-rule"
+plugin_manager install_bundle "git+https://github.com/donghuz1/dsh_plugin.git#session-title-rule-v0.3.0-rc.4&path:/plugins/session-title-rule"
 ```
 
 本地开发安装（传插件目录的绝对路径）：

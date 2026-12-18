@@ -14,12 +14,12 @@
 
 ## 安装
 
-要求 DSH `^0.3.0-rc.1`（见 `package.json` 的 `engines.dsh`，已按该版本运行时校验）。插件注入 5 个客户端服务，版本过旧会缺服务而不加载。
+要求 DSH `^0.3.0-rc.4`（见 `package.json` 的 `engines.dsh`，已按该版本运行时校验）。插件注入 5 个客户端服务，版本过旧会缺服务而不加载。
 
 从 GitHub 安装已发布版本（其他人用这条）：
 
 ```
-plugin_manager install_bundle "git+https://github.com/donghuz1/dsh_plugin.git#session-activity-v0.3.0-rc.1&path:/plugins/session-activity"
+plugin_manager install_bundle "git+https://github.com/donghuz1/dsh_plugin.git#session-activity-v0.3.0-rc.4&path:/plugins/session-activity"
 ```
 
 本地开发安装（传插件目录的绝对路径）：
